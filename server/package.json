@@ -1,0 +1,37 @@
+{
+  "name": "skoolsys-server",
+  "version": "2.0.1",
+  "description": "Backend API server for SkoolSys School Management System",
+  "main": "src/index.ts",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx test/helpers/run_backend.ts",
+    "test:browser": "tsx test/helpers/run_browser.ts",
+    "test:browser:attendance": "tsx --test test/attendance_browser_real.test.ts",
+    "test:browser:full": "tsx --test test/full_system_browser_real.test.ts",
+    "test:browser:walkthrough": "tsx --test test/principal_walkthrough_browser_real.test.ts",
+    "test:all": "tsx --test test/**/*.test.ts",
+    "start": "node dist/index.js",
+    "seed": "tsx src/db/seed.ts"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "helmet": "^9.0.0",
+    "jsonwebtoken": "^9.0.2"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/jsonwebtoken": "^9.0.7",
+    "@types/node": "^22.10.2",
+    "playwright": "^1.64.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

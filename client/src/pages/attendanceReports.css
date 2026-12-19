@@ -1,0 +1,442 @@
+/* ============================================================================
+   SkoolSys 2.0 — Attendance Reports & Registry Styles
+   Design Tokens & Semantic State Compliant (WCAG 2.2 AA)
+   ============================================================================ */
+
+.attendance-reports-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4, 1rem);
+  width: 100%;
+}
+
+/* Header */
+.reports-header-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg, 12px);
+  box-shadow: var(--shadow-xs);
+}
+
+.reports-header-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.reports-title {
+  font-family: var(--font-display);
+  font-size: var(--text-2xl, 1.5rem);
+  font-weight: 800;
+  color: var(--text-main);
+  margin: 0;
+  letter-spacing: -0.02em;
+}
+
+.reports-subtitle {
+  color: var(--text-muted);
+  font-size: var(--text-sm, 0.875rem);
+  margin: 0;
+}
+
+.reports-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+/* Tab Pills / Toggle Group */
+.reports-view-toggle {
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg-subtle, #f1f5f9);
+  border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: var(--radius-md, 8px);
+  padding: 3px;
+  gap: 2px;
+}
+
+.reports-tab-btn {
+  padding: 0.4rem 0.85rem;
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: 600;
+  border-radius: var(--radius-sm, 6px);
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  white-space: nowrap;
+}
+
+.reports-tab-btn:hover {
+  color: var(--text-main);
+}
+
+.reports-tab-btn.active {
+  background: var(--primary, #2563eb);
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(37, 99, 235, 0.2);
+}
+
+/* Toolbar Card */
+.reports-toolbar-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg, 12px);
+  padding: 0.875rem 1.25rem;
+  box-shadow: var(--shadow-xs);
+}
+
+.reports-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4, 1rem);
+  flex-wrap: wrap;
+}
+
+.reports-daily-filters {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3, 0.75rem);
+  flex-wrap: wrap;
+}
+
+.reports-clear-filter-btn {
+  background: transparent;
+  border: none;
+  color: #2563eb;
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: 700;
+  cursor: pointer;
+  padding: 8px 4px;
+  text-decoration: underline;
+  transition: opacity 0.15s ease;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.reports-clear-filter-btn:hover {
+  opacity: 0.8;
+}
+
+.reports-control-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.reports-control-label {
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* Date Picker with Stepper */
+.reports-date-picker-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.reports-date-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.reports-date-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.reports-date-input {
+  height: 38px;
+  padding: 0 0.75rem 0 2rem;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-main);
+  font-size: var(--text-sm, 0.875rem);
+  width: 165px;
+}
+
+.reports-date-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.reports-step-btn {
+  height: 38px;
+  width: 36px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md, 8px);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.reports-step-btn:hover {
+  background: var(--bg-subtle);
+  border-color: var(--border-hover, #cbd5e1);
+}
+
+.reports-step-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.reports-today-btn {
+  height: 38px;
+  padding: 0 0.85rem;
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: 600;
+  border-radius: var(--radius-md, 8px);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.reports-today-btn:hover,
+.reports-today-btn.active {
+  background: var(--bg-subtle);
+  color: var(--primary, #2563eb);
+  border-color: var(--primary, #2563eb);
+}
+
+/* Monthly Controls */
+.reports-monthly-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4, 1rem);
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.reports-select {
+  height: 38px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-main);
+  font-size: var(--text-sm, 0.875rem);
+  padding: 0 0.75rem;
+}
+
+/* Table Cards */
+.reports-table-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg, 12px);
+  overflow: hidden;
+  box-shadow: var(--shadow-xs);
+}
+
+.reports-card-header {
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid var(--border-color);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.reports-card-title {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-main);
+  margin: 0;
+}
+
+.reports-card-subtext {
+  font-size: var(--text-xs, 0.75rem);
+  color: var(--text-muted);
+  margin: 0.2rem 0 0 0;
+}
+
+/* Stat Cards */
+.attendance-reports-page .stat-card,
+.reports-stat-card {
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: space-between !important;
+  align-items: stretch !important;
+  background: var(--bg-card, #ffffff);
+  border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: var(--radius-lg, 12px);
+  padding: 1.15rem 1.25rem !important;
+  min-height: 118px;
+  gap: 0.65rem !important;
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(0, 0, 0, 0.04));
+  transition: transform var(--transition-fast), box-shadow var(--transition-fast), border-color var(--transition-fast);
+}
+
+.attendance-reports-page .stat-card:hover,
+.reports-stat-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-sm, 0 2px 4px rgba(0, 0, 0, 0.06));
+}
+
+.stat-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.stat-card-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted, #64748b);
+  line-height: 1.2;
+}
+
+.stat-card-icon-badge {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.stat-card-icon--green {
+  background: #ecfdf5;
+  color: #059669;
+}
+
+.stat-card-icon--blue {
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.stat-card-icon--red {
+  background: #fef2f2;
+  color: #dc2626;
+}
+
+.stat-card-icon--emerald {
+  background: #f0fdf4;
+  color: #16a34a;
+}
+
+.stat-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.stat-card-value {
+  font-family: var(--font-display, inherit);
+  font-size: 1.85rem;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--text-main, #0f172a);
+  letter-spacing: -0.02em;
+  display: flex;
+  align-items: baseline;
+}
+
+.stat-card-value--blue {
+  color: #2563eb;
+}
+
+.stat-card-value--red {
+  color: #dc2626;
+}
+
+.stat-card-value--emerald {
+  color: #16a34a;
+}
+
+.stat-card-denom {
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--text-muted, #94a3b8);
+  margin-left: 6px;
+  letter-spacing: normal;
+}
+
+.stat-card-subtext {
+  font-size: 0.775rem;
+  color: var(--text-muted, #64748b);
+  line-height: 1.35;
+}
+
+/* Phone Button */
+.reports-phone-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Print Styles */
+@media print {
+  .btn-no-print,
+  .reports-actions,
+  .reports-toolbar-card,
+  nav,
+  aside,
+  header {
+    display: none !important;
+  }
+
+  .attendance-reports-page {
+    gap: 1rem;
+  }
+
+  .reports-table-card {
+    box-shadow: none !important;
+    border: 1px solid #000 !important;
+  }
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+  .reports-header-card {
+    flex-direction: column;
+  }
+
+  .reports-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .reports-toolbar-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .reports-date-picker-wrap {
+    width: 100%;
+  }
+
+  .reports-date-input-wrap {
+    flex: 1 1 auto;
+  }
+
+  .reports-date-input {
+    width: 100%;
+  }
+}

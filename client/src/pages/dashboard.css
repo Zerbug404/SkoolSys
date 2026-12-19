@@ -1,0 +1,1153 @@
+/* ==========================================================================
+   KCC School System — Institutional Dashboard Stylesheet
+   Kattankudy Central College (National School)
+   Design Philosophy: Linear/Stripe-level restraint, purposeful information density,
+   calm typography, subtle hairline borders, zero decorative clutter.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   Dashboard Master Container & Layout Boundary
+   -------------------------------------------------------------------------- */
+.kcc-dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  width: 100%;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 0 0.5rem 2.5rem;
+}
+
+/* --------------------------------------------------------------------------
+   SECTION A: Clean Minimal Page Header
+   -------------------------------------------------------------------------- */
+.kcc-dash-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding-bottom: 0.5rem;
+}
+
+.kcc-dash-header-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.25rem;
+  flex-wrap: wrap;
+}
+
+.kcc-dash-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.kcc-dash-title {
+  font-size: 1.65rem;
+  font-weight: 700;
+  color: #0f172a;
+  letter-spacing: -0.025em;
+  margin: 0;
+  line-height: 1.2;
+}
+
+.kcc-dash-subtitle {
+  font-size: 0.875rem;
+  color: #64748b;
+  margin: 0;
+  font-weight: 400;
+}
+
+.kcc-dash-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+/* Date Pill */
+.kcc-dash-date-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.75rem;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: #475569;
+}
+
+.kcc-dash-date-icon {
+  color: #64748b;
+}
+
+.kcc-dash-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 600;
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+/* Segmented View Switcher (Executive / My Classes) */
+.kcc-dash-view-switcher {
+  display: inline-flex;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.kcc-dash-view-btn {
+  border: none;
+  background: transparent;
+  padding: 0.35rem 0.75rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: #64748b;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.kcc-dash-view-btn:hover {
+  color: #0f172a;
+}
+
+.kcc-dash-view-btn.active {
+  background: #ffffff;
+  color: #0f172a;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+/* Sync indicator */
+.kcc-dash-sync-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.8125rem;
+  color: #64748b;
+  padding: 0.25rem 0;
+}
+
+/* --------------------------------------------------------------------------
+   SECTION B: Primary KPI Grid (4 Disciplined Cards)
+   -------------------------------------------------------------------------- */
+.kcc-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1rem;
+}
+
+.kcc-kpi-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 1.15rem 1.25rem;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
+  transition: border-color 0.15s ease;
+  min-height: 124px;
+}
+
+.kcc-kpi-card:hover {
+  border-color: #cbd5e1;
+}
+
+.kcc-kpi-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.kcc-kpi-label {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #475569;
+  letter-spacing: -0.01em;
+}
+
+.kcc-kpi-icon-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: #f8fafc;
+  border: 1px solid #f1f5f9;
+  color: #64748b;
+  flex-shrink: 0;
+}
+
+.kcc-kpi-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.kcc-kpi-value {
+  font-size: 1.85rem;
+  font-weight: 700;
+  color: #0f172a;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+}
+
+.kcc-kpi-denom {
+  font-size: 1rem;
+  font-weight: 500;
+  color: #64748b;
+  letter-spacing: normal;
+}
+
+.kcc-kpi-meta {
+  font-size: 0.775rem;
+  color: #64748b;
+  line-height: 1.35;
+}
+
+/* Subtle KPI Progress Bar */
+.kcc-kpi-progress-track {
+  width: 100%;
+  height: 4px;
+  background: #f1f5f9;
+  border-radius: 2px;
+  margin-top: 0.5rem;
+  overflow: hidden;
+}
+
+.kcc-kpi-progress-fill {
+  height: 100%;
+  background: #2563eb;
+  border-radius: 2px;
+  transition: width 0.3s ease;
+}
+
+/* --------------------------------------------------------------------------
+   SECTION C: Operational "Requires Attention" Area
+   -------------------------------------------------------------------------- */
+.kcc-attention-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.kcc-section-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.kcc-section-heading {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: #0f172a;
+  letter-spacing: -0.015em;
+  margin: 0;
+}
+
+.kcc-attention-badge {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.2rem 0.55rem;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.kcc-attention-clear-card {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.85rem 1.15rem;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  color: #166534;
+}
+
+.kcc-clear-icon {
+  color: #16a34a;
+  flex-shrink: 0;
+}
+
+.kcc-clear-text {
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: #334155;
+}
+
+.kcc-attention-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.kcc-attention-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 1.15rem;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.02);
+}
+
+.kcc-attention-item--warning {
+  border-left: 3px solid #d97706;
+}
+
+.kcc-attention-item--danger {
+  border-left: 3px solid #dc2626;
+}
+
+.kcc-attention-item--info {
+  border-left: 3px solid #2563eb;
+}
+
+.kcc-attention-item-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.kcc-attention-item-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.kcc-attention-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.kcc-attention-dot--warning {
+  background: #d97706;
+}
+
+.kcc-attention-dot--danger {
+  background: #dc2626;
+}
+
+.kcc-attention-dot--info {
+  background: #2563eb;
+}
+
+.kcc-attention-item-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.kcc-attention-item-desc {
+  font-size: 0.8125rem;
+  color: #64748b;
+  margin: 0;
+  padding-left: 0.95rem;
+}
+
+.kcc-attention-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.775rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* --------------------------------------------------------------------------
+   SECTIONS D & E: 7/5 Desktop Grid (Attendance by Section + Classroom Preview)
+   -------------------------------------------------------------------------- */
+.kcc-main-dashboard-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+/* Card Panels */
+.kcc-section-attendance-panel,
+.kcc-classroom-preview-panel,
+.kcc-activity-section,
+.kcc-sh-supervisory-card,
+.kcc-homeroom-card,
+.kcc-teacher-cockpit-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 1.25rem;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
+}
+
+.kcc-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.kcc-card-title {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #0f172a;
+  letter-spacing: -0.015em;
+  margin: 0;
+  line-height: 1.2;
+}
+
+.kcc-card-subtitle {
+  font-size: 0.8125rem;
+  color: #64748b;
+  margin: 0.2rem 0 0;
+}
+
+.kcc-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.775rem;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+/* --------------------------------------------------------------------------
+   Section-Wise Attendance Table
+   -------------------------------------------------------------------------- */
+.kcc-table-container {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.kcc-data-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.825rem;
+}
+
+.kcc-data-table th {
+  padding: 0.65rem 0.75rem;
+  font-size: 0.725rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748b;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+  white-space: nowrap;
+}
+
+.kcc-data-table th:first-child {
+  border-top-left-radius: 6px;
+  border-bottom-left-radius: 6px;
+}
+
+.kcc-data-table th:last-child {
+  border-top-right-radius: 6px;
+  border-bottom-right-radius: 6px;
+}
+
+.kcc-data-table td {
+  padding: 0.75rem 0.75rem;
+  border-bottom: 1px solid #f1f5f9;
+  color: #334155;
+  vertical-align: middle;
+}
+
+.kcc-data-table tr:last-child td {
+  border-bottom: none;
+}
+
+.kcc-data-table tr:hover td {
+  background: #f8fafc;
+}
+
+.kcc-sec-name {
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.kcc-sec-sub {
+  font-size: 0.725rem;
+  color: #64748b;
+}
+
+.kcc-sec-head {
+  font-size: 0.8rem;
+  color: #475569;
+  max-width: 160px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.text-right {
+  text-align: right;
+}
+
+.text-center {
+  text-align: center;
+}
+
+.font-medium {
+  font-weight: 600;
+}
+
+.text-present {
+  color: #16a34a;
+}
+
+.text-absent {
+  color: #dc2626;
+}
+
+.text-primary {
+  color: #2563eb;
+}
+
+.kcc-rate-badge {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  border-radius: 6px;
+  font-weight: 700;
+  font-size: 0.8125rem;
+}
+
+.kcc-rate-badge.good {
+  background: #ecfdf5;
+  color: #166534;
+}
+
+.kcc-rate-badge.fair {
+  background: #fffbeb;
+  color: #b45309;
+}
+
+.kcc-rate-pending {
+  color: #94a3b8;
+  font-style: italic;
+  font-size: 0.8rem;
+}
+
+.kcc-submission-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 100px;
+}
+
+.kcc-sub-badge {
+  display: inline-block;
+  font-size: 0.725rem;
+  font-weight: 600;
+  padding: 0.15rem 0.45rem;
+  border-radius: 4px;
+}
+
+.kcc-sub-badge.completed {
+  background: #ecfdf5;
+  color: #166534;
+}
+
+.kcc-sub-badge.pending {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.kcc-mini-bar-track {
+  width: 100%;
+  height: 4px;
+  background: #f1f5f9;
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.kcc-mini-bar-fill {
+  height: 100%;
+  background: #3b82f6;
+  border-radius: 2px;
+}
+
+.kcc-mini-bar-fill.completed {
+  background: #16a34a;
+}
+
+.kcc-table-empty {
+  text-align: center;
+  padding: 2rem 1rem;
+  color: #64748b;
+  font-size: 0.85rem;
+}
+
+/* Mobile cards (hidden by default on desktop) */
+.kcc-section-mobile-cards {
+  display: none;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.kcc-sec-mobile-card {
+  padding: 0.95rem;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.kcc-sec-mobile-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.kcc-sec-mobile-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.kcc-sec-mobile-sub {
+  font-size: 0.75rem;
+  color: #64748b;
+}
+
+.kcc-sec-mobile-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.5rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid #e2e8f0;
+}
+
+.kcc-sec-mobile-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.kcc-sec-stat-label {
+  font-size: 0.7rem;
+  color: #64748b;
+  text-transform: uppercase;
+}
+
+.kcc-sec-stat-val {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+/* --------------------------------------------------------------------------
+   Classroom Monitoring Preview
+   -------------------------------------------------------------------------- */
+.kcc-classroom-active-view {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.kcc-active-period-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.65rem 0.85rem;
+  background: #eff6ff;
+  border: 1px solid #dbeafe;
+  border-radius: 6px;
+}
+
+.kcc-active-period-name {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #1e40af;
+}
+
+.kcc-active-period-meta {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: #3b82f6;
+}
+
+.kcc-walkthrough-counts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.65rem;
+}
+
+.kcc-walkthrough-count-card {
+  padding: 0.75rem 0.85rem;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.kcc-walkthrough-count-card.teaching {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.kcc-walkthrough-count-card.teaching .kcc-walkthrough-count-val {
+  color: #166534;
+}
+
+.kcc-walkthrough-count-card.not-teaching {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.kcc-walkthrough-count-card.not-teaching .kcc-walkthrough-count-val {
+  color: #991b1b;
+}
+
+.kcc-walkthrough-count-card.alternative {
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+.kcc-walkthrough-count-card.alternative .kcc-walkthrough-count-val {
+  color: #92400e;
+}
+
+.kcc-walkthrough-count-card.pending {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+}
+
+.kcc-walkthrough-count-card.pending .kcc-walkthrough-count-val {
+  color: #475569;
+}
+
+.kcc-walkthrough-count-val {
+  font-size: 1.45rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.kcc-walkthrough-count-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #475569;
+}
+
+.kcc-full-grid-cta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  width: 100%;
+}
+
+/* Inactive / Setup / Outside Hours View */
+.kcc-classroom-inactive-view {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 1.75rem 1rem;
+  gap: 0.65rem;
+}
+
+.kcc-inactive-icon-wrap {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #64748b;
+  background: #f1f5f9;
+}
+
+.kcc-inactive-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #0f172a;
+  margin: 0;
+}
+
+.kcc-inactive-desc {
+  font-size: 0.8125rem;
+  color: #64748b;
+  max-width: 320px;
+  margin: 0;
+  line-height: 1.4;
+}
+
+/* --------------------------------------------------------------------------
+   SECTION F: Recent Activity Feed
+   -------------------------------------------------------------------------- */
+.kcc-activity-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.kcc-activity-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 6px;
+  transition: background 0.15s ease;
+}
+
+.kcc-activity-item:hover {
+  background: #f8fafc;
+}
+
+.kcc-activity-user-initial {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #334155;
+  flex-shrink: 0;
+}
+
+.kcc-activity-details {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.kcc-activity-primary-line {
+  font-size: 0.825rem;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kcc-activity-title {
+  font-weight: 600;
+}
+
+.kcc-activity-entity {
+  color: #475569;
+}
+
+.kcc-activity-meta-line {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.75rem;
+  color: #94a3b8;
+}
+
+.kcc-activity-user {
+  font-weight: 500;
+  color: #64748b;
+}
+
+.kcc-activity-dot {
+  color: #cbd5e1;
+}
+
+.kcc-activity-empty {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 1.5rem 1rem;
+  color: #64748b;
+  font-size: 0.8125rem;
+}
+
+/* --------------------------------------------------------------------------
+   Teacher & Section Head Cockpit Views
+   -------------------------------------------------------------------------- */
+.kcc-teacher-view-container {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.kcc-header-button-group {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.kcc-sh-supervisory-card {
+  border-left: 4px solid #1e40af;
+}
+
+.kcc-sh-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 1rem;
+  padding: 1rem 0;
+  border-top: 1px solid #f1f5f9;
+  border-bottom: 1px solid #f1f5f9;
+  margin-bottom: 0.75rem;
+}
+
+.kcc-sh-kpi-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.kcc-sh-kpi-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #64748b;
+  text-transform: uppercase;
+}
+
+.kcc-sh-kpi-val {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.kcc-sh-sections-strip {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.8125rem;
+}
+
+.kcc-sh-strip-title {
+  font-weight: 600;
+  color: #475569;
+}
+
+.kcc-sh-section-pill {
+  padding: 0.25rem 0.65rem;
+  border-radius: 6px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #334155;
+  font-size: 0.8rem;
+}
+
+/* Homeroom Grid */
+.kcc-homeroom-card {
+  border-left: 4px solid #0284c7;
+}
+
+.kcc-homeroom-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1rem;
+}
+
+.kcc-homeroom-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.15rem;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+}
+
+.kcc-homeroom-item.submitted {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.kcc-homeroom-class-name {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.kcc-homeroom-meta {
+  font-size: 0.8125rem;
+  color: #64748b;
+  margin: 0.15rem 0 0.35rem;
+}
+
+.kcc-homeroom-badge-row {
+  display: flex;
+}
+
+/* Single Teacher Cockpit Hero */
+.kcc-teacher-cockpit-card {
+  padding: 1.75rem;
+}
+
+.kcc-teacher-cockpit-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  max-width: 600px;
+}
+
+.kcc-teacher-badge-row {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.kcc-teacher-class-name {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #475569;
+}
+
+.kcc-teacher-hero-title {
+  font-size: 1.45rem;
+  font-weight: 700;
+  color: #0f172a;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+
+.kcc-teacher-hero-desc {
+  font-size: 0.875rem;
+  color: #64748b;
+  margin: 0;
+  line-height: 1.5;
+}
+
+.kcc-teacher-actions-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+  flex-wrap: wrap;
+}
+
+/* --------------------------------------------------------------------------
+   Shared Alert Components
+   -------------------------------------------------------------------------- */
+.kcc-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 1.15rem;
+  border-radius: 8px;
+}
+
+.kcc-alert--danger {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+}
+
+.kcc-alert-content {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.kcc-alert-icon {
+  flex-shrink: 0;
+}
+
+.kcc-alert-text {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+/* --------------------------------------------------------------------------
+   RESPONSIVE DESIGN BREAKPOINTS
+   -------------------------------------------------------------------------- */
+
+/* Tablet (1024px and below) */
+@media (max-width: 1024px) {
+  .kcc-kpi-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .kcc-main-dashboard-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .kcc-sh-kpi-row {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+/* Small Tablet & Phablet (768px and below) */
+@media (max-width: 768px) {
+  .kcc-dashboard {
+    gap: 1.15rem;
+  }
+
+  .kcc-dash-header-main {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .kcc-dash-header-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .kcc-table-container {
+    display: none;
+  }
+
+  .kcc-section-mobile-cards {
+    display: flex;
+  }
+
+  .kcc-sh-kpi-row {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* Mobile (480px and below) */
+@media (max-width: 480px) {
+  .kcc-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .kcc-dash-title {
+    font-size: 1.35rem;
+  }
+
+  .kcc-attention-item {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.65rem;
+  }
+
+  .kcc-attention-action-btn {
+    align-self: flex-start;
+  }
+
+  .kcc-walkthrough-counts-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .kcc-homeroom-item {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

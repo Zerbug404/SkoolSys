@@ -1,0 +1,25 @@
+{
+  "name": "skoolsys",
+  "version": "2.0.1",
+  "description": "SkoolSys - School Management System (Grades 6–13) MVP v2.0.1",
+  "private": true,
+  "scripts": {
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "seed": "npm --prefix server run seed",
+    "test": "npm --prefix server run test",
+    "test:browser": "npm --prefix server run test:browser",
+    "test:browser:attendance": "npm --prefix server run test:browser:attendance",
+    "test:browser:full": "npm --prefix server run test:browser:full",
+    "test:browser:walkthrough": "npm --prefix server run test:browser:walkthrough",
+    "test:all": "npm --prefix server run test:all",
+    "typecheck": "npm --prefix server run typecheck",
+    "lint": "npm --prefix client run lint",
+    "build": "npm run build:server && npm run build:client",
+    "build:client": "npm --prefix client run build",
+    "build:server": "npm --prefix server run build"
+  },
+  "devDependencies": {
+    "playwright": "^1.64.1"
+  }
+}
