@@ -10,6 +10,9 @@ import { runMigration010 } from './migrations/010_staff_registration_and_roles.j
 import { createSafeDatabaseBackup, generateTimestampedBackupPath } from './backupUtils.js';
 
 export function getDbPath(): string {
+  if (process.env.NODE_ENV === 'test' || process.env.NODE_TEST_CONTEXT) {
+    return ':memory:';
+  }
   return process.env.DB_PATH || path.join(process.cwd(), 'skoolsys.db');
 }
 
