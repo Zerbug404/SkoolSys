@@ -64,7 +64,7 @@ jobs:
         run: npm run build:client
 
       - name: Install Playwright Chromium Browser
-        run: npx playwright install --with-deps chromium
+        run: npm --prefix server exec -- playwright install --with-deps chromium
 
       - name: Run Genuine Browser E2E Test Suite
         env:
