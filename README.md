@@ -26,3 +26,5 @@ Use Node.js 22.12 or later on a supported release line. The [development setup g
 From the repository root, run `npm run dev:server` and `npm run dev:client` in separate terminals. Run `npm run build` before `npm run test:browser` or `npm run test:all` to exercise the production frontend.
 
 For recovery, an authorized operator should take and verify a SQLite snapshot, then rehearse restoring to a separate file with the application stopped. The JSON export has restricted fields and is intended for authorized record inspection. [Development setup and recovery](docs/development/SETUP.md)
+
+For managed Hostinger Node.js hosting, see [Hostinger deployment instructions](HOSTINGER_DEPLOYMENT.md).

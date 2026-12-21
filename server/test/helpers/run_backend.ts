@@ -1,4 +1,5 @@
 import { spawnSync, execSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -30,7 +31,8 @@ files.forEach((f, idx) => {
 });
 console.log('='.repeat(80));
 
-const tsxCli = path.resolve(testDir, '../node_modules/tsx/dist/cli.mjs');
+const require = createRequire(import.meta.url);
+const tsxCli = path.join(path.dirname(require.resolve('tsx')), 'cli.mjs');
 
 const res = spawnSync(process.execPath, [tsxCli, '--test', ...files], {
   stdio: 'inherit',

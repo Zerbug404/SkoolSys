@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import path from 'node:path';
 import { initDatabase } from './db/database.js';
 import authRoutes from './routes/auth.js';
 import academicRoutes from './routes/academic.js';
@@ -76,6 +77,22 @@ export function createApp(): express.Application {
   app.use('/api/settings', settingsRoutes);
   app.use('/api/admin', adminRoutes);
   app.use('/api/classroom-status', classroomStatusRoutes);
+
+  if (process.env.NODE_ENV === 'production') {
+    const frontendDir = path.resolve(__dirname, '../../client/dist');
+    const indexFile = path.join(frontendDir, 'index.html');
+
+    app.use(express.static(frontendDir, { index: false }));
+    app.get('*', (req, res, next) => {
+      if (req.path === '/api' || req.path.startsWith('/api/') || !req.accepts('html')) {
+        next();
+        return;
+      }
+      res.sendFile(indexFile, (err) => {
+        if (err) next(err);
+      });
+    });
+  }
 
   // Global Error Handler
   app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {

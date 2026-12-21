@@ -1,12 +1,23 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { getDbPath } from '../src/db/database.js';
 import { setupIsolatedTestDb, teardownIsolatedTestDb } from './helpers/testDb.js';
 
 describe('3. Database Isolation and Fixture Safety Verification', () => {
+  it('uses an in-memory default database in test mode', () => {
+    const previousDbPath = process.env.DB_PATH;
+    process.env.DB_PATH = './skoolsys.db';
+    try {
+      assert.equal(getDbPath(), ':memory:');
+    } finally {
+      if (previousDbPath === undefined) delete process.env.DB_PATH;
+      else process.env.DB_PATH = previousDbPath;
+    }
+  });
+
   it('setupIsolatedTestDb creates a database exclusively in the system temp directory', () => {
     const fixtures = setupIsolatedTestDb();
     const tempDir = os.tmpdir();
@@ -22,12 +33,7 @@ describe('3. Database Isolation and Fixture Safety Verification', () => {
     assert.ok(!fs.existsSync(fixtures.dbPath), 'Isolated test DB file must be cleaned up on teardown');
   });
 
-  it('verifies that mutations in isolated test DB do not touch the local workspace database', () => {
-    const localDbPath = path.join(process.cwd(), 'skoolsys.db');
-    let localDbExists = fs.existsSync(localDbPath);
-    let originalMtime = localDbExists ? fs.statSync(localDbPath).mtimeMs : 0;
-
-    // Create isolated test database and perform insert operations
+  it('keeps synthetic mutations inside the isolated test database', () => {
     const fixtures = setupIsolatedTestDb();
     const testDb = new DatabaseSync(fixtures.dbPath);
 
@@ -39,17 +45,6 @@ describe('3. Database Isolation and Fixture Safety Verification', () => {
     const inserted = testDb.prepare("SELECT * FROM students WHERE admission_no = 'ISOLATION-CHECK-999'").get() as any;
     assert.ok(inserted, 'Record should exist in the isolated test DB');
     testDb.close();
-
-    // If local database exists, verify the synthetic record does NOT exist in it
-    if (localDbExists) {
-      const liveDb = new DatabaseSync(localDbPath);
-      const liveRecord = liveDb.prepare("SELECT * FROM students WHERE admission_no = 'ISOLATION-CHECK-999'").get();
-      liveDb.close();
-
-      assert.equal(liveRecord, undefined, 'Synthetic test student MUST NOT exist in local database!');
-      const postMtime = fs.statSync(localDbPath).mtimeMs;
-      assert.equal(originalMtime, postMtime, 'Local database modification time must remain unchanged');
-    }
 
     teardownIsolatedTestDb(fixtures.dbPath);
   });

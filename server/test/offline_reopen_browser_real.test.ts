@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
 import { existsSync, mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import express from 'express';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { createApp } from '../src/app.js';
@@ -43,7 +45,9 @@ before(async () => {
   const apiFirst = express();
   varyOrigin = await listen(vary);
   apiFirstOrigin = await listen(apiFirst);
-  const { preview } = await import('../../client/node_modules/vite/dist/node/index.js');
+  const clientRequire = createRequire(path.resolve(import.meta.dirname, '../../client/package.json'));
+  const viteEntry = pathToFileURL(clientRequire.resolve('vite')).href;
+  const { preview } = await import(viteEntry);
   const vite = await preview({
     root: path.dirname(dist),
     preview: { host: '127.0.0.1', port: 0, proxy: { '/api': { target: origin, changeOrigin: true } } }
