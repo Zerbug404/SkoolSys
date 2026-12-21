@@ -53,7 +53,7 @@ describe('3. Database Isolation and Fixture Safety Verification', () => {
     const fixtures = setupIsolatedTestDb();
     const testDb = new DatabaseSync(fixtures.dbPath);
 
-    const userCount = testDb.prepare('SELECT COUNT(*) as count FROM users').get() as { count: number };
+    const userCount = testDb.prepare('SELECT COUNT(*) as count FROM staff').get() as { count: number };
     const classCount = testDb.prepare('SELECT COUNT(*) as count FROM classes').get() as { count: number };
     const studentCount = testDb.prepare('SELECT COUNT(*) as count FROM students').get() as { count: number };
 

@@ -1,25 +1,17 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   UserPlus,
-  Users,
+  UserCheck,
   Database,
   Download,
   Upload,
   RotateCcw,
   Trash2,
-  KeyRound,
-  CheckCircle2,
   AlertTriangle,
   Plus,
   X,
-  XCircle,
-  Eye,
-  Clock,
-  Copy,
-  Check,
   Layers,
   Edit3,
-  UserCheck,
   School,
   ChevronRight,
   ChevronDown,
@@ -28,45 +20,28 @@ import {
 import {
   Modal,
   TextInput,
-  PasswordInput,
-  Select,
-  MultiSelect,
-  SegmentedControl,
   Textarea,
   Button,
-  Badge,
-  Alert,
-  Paper,
-  Table,
-  Tooltip,
-  ActionIcon,
   Stack,
   Group,
   Text
 } from '@mantine/core';
-import { useForm, isNotEmpty, isEmail } from '@mantine/form';
+import { useForm, isNotEmpty } from '@mantine/form';
 import { useToast } from '../ui';
 import { ConfirmModal } from '../ui/mantine';
-import { api, getCurrentUser } from '../api/client';
-import { isUserSuperAdmin, getRoleDisplayLabel, cleanStaffDisplayName } from '../utils/authUtils';
+import { api } from '../api/client';
+import { getRoleDisplayLabel } from '../utils/authUtils';
 import { ClassManagement } from './ClassManagement';
 
 interface AdminSettingsProps {
-  initialTab?: 'sections' | 'classes' | 'users' | 'backup';
+  initialTab?: 'sections' | 'classes' | 'backup';
   user?: any;
   onNavigate?: (tab: string) => void;
 }
 
-export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'users', user: propUser, onNavigate }) => {
+export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'sections', onNavigate }) => {
   const toast = useToast();
-  const actorUser = propUser || getCurrentUser();
-  const isActorSuperAdmin = isUserSuperAdmin(actorUser);
-  const [activeTab, setActiveTab] = useState<'sections' | 'classes' | 'users' | 'backup'>(() => {
-    if (sessionStorage.getItem('skoolsys_admin_focus_registrations') === '1') {
-      return 'users';
-    }
-    return initialTab;
-  });
+  const [activeTab, setActiveTab] = useState<'sections' | 'classes' | 'backup'>(initialTab);
 
   // Sections State (Phase 1)
   const [sections, setSections] = useState<any[]>([]);
@@ -121,81 +96,16 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'user
   const [targetSectionForHead, setTargetSectionForHead] = useState<any | null>(null);
   const [selectedHeadUserId, setSelectedHeadUserId] = useState<string>('');
 
-  // Registrations & Users State (User Role Management)
+  // Staff directory list (used by Assign Sectional Head dropdown)
   const [users, setUsers] = useState<any[]>([]);
-  const [registrations, setRegistrations] = useState<any[]>([]);
-  const [regStatusFilter, setRegStatusFilter] = useState<'pending_verification' | 'rejected' | 'all'>('pending_verification');
-  const [showAddUserModal, setShowAddUserModal] = useState(false);
 
   useEffect(() => {
-    const focusRegs = sessionStorage.getItem('skoolsys_admin_focus_registrations') === '1';
-    if (focusRegs) {
-      sessionStorage.removeItem('skoolsys_admin_focus_registrations');
-    }
-    const targetTab = focusRegs ? 'users' : initialTab;
-    if (!targetTab) return;
+    if (!initialTab) return;
     const timer = setTimeout(() => {
-      setActiveTab(targetTab);
-      if (focusRegs) {
-        setRegStatusFilter('pending_verification');
-      }
+      setActiveTab(initialTab);
     }, 0);
     return () => clearTimeout(timer);
   }, [initialTab]);
-
-  // Registration View / Verify / Reject Modals
-  const [viewingReg, setViewingReg] = useState<any | null>(null);
-  const [verifyingReg, setVerifyingReg] = useState<any | null>(null);
-  const [verifyRole, setVerifyRole] = useState<'teacher' | 'section_head'>('teacher');
-  const [verifyClassIds, setVerifyClassIds] = useState<string[]>([]);
-  const [verifySectionIds, setVerifySectionIds] = useState<string[]>([]);
-  const [verifyNotes, setVerifyNotes] = useState('');
-  const [verifySubmitting, setVerifySubmitting] = useState(false);
-
-  const [rejectingReg, setRejectingReg] = useState<any | null>(null);
-  const [rejectReason, setRejectReason] = useState('');
-  const [rejectSubmitting, setRejectSubmitting] = useState(false);
-
-  // Edit User Role & Status Modal
-  const [editingAccount, setEditingAccount] = useState<any | null>(null);
-  const [editAccountRole, setEditAccountRole] = useState<string>('teacher');
-  const [editAccountSubmitting, setEditAccountSubmitting] = useState(false);
-
-  // One-Time Generated Temporary Password Modal
-  const [tempPasswordModal, setTempPasswordModal] = useState<{
-    fullName: string;
-    email: string;
-    temporaryPassword: string;
-  } | null>(null);
-  const [copiedTempPass, setCopiedTempPass] = useState(false);
-
-  // User Form powered by @mantine/form
-  const createUserForm = useForm({
-    mode: 'uncontrolled',
-    initialValues: {
-      staff_id: '',
-      email: '',
-      password: '',
-      full_name: '',
-      phone_number: '',
-      description: '',
-      role: 'teacher',
-    },
-    validate: {
-      full_name: isNotEmpty('Full name is required'),
-      email: isEmail('Valid email address is required'),
-      password: (val) => (!val || val.length >= 8 ? null : 'Password must be at least 8 characters if specified'),
-    },
-    transformValues: (values) => ({
-      staff_id: values.staff_id.trim().toUpperCase(),
-      email: values.email.trim().toLowerCase(),
-      password: values.password || undefined,
-      full_name: values.full_name.trim(),
-      phone_number: values.phone_number.trim() || undefined,
-      description: values.description.trim() || undefined,
-      role: values.role,
-    }),
-  });
 
   const [classes, setClasses] = useState<any[]>([]);
 
@@ -223,14 +133,12 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'user
 
   const loadAllAdminData = useCallback(async () => {
     try {
-      const [uRes, rRes, cRes, secRes] = await Promise.all([
+      const [uRes, cRes, secRes] = await Promise.all([
         api.getUsers(),
-        api.getRegistrations('all').catch(() => ({ registrations: [] })),
         api.getClasses(),
         api.getSections().catch(() => ({ sections: [] }))
       ]);
       setUsers(uRes.users || []);
-      setRegistrations(rRes.registrations || []);
       setClasses(cRes.classes || []);
       setSections(secRes.sections || []);
     } catch (err) {
@@ -377,160 +285,6 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'user
     });
   };
 
-  const canActorManageTarget = (targetUser: any): boolean => {
-    if (!targetUser || !actorUser) return false;
-    if (Number(targetUser.id) === Number(actorUser.id)) return false;
-    if (targetUser.role === 'super_admin' && !isActorSuperAdmin) return false;
-    if (targetUser.role === 'admin' && !isActorSuperAdmin) return false;
-    return true;
-  };
-
-  const canActorResetPassword = (targetUser: any): boolean => {
-    if (!targetUser || !actorUser) return false;
-    if (targetUser.role === 'super_admin' && !isActorSuperAdmin) return false;
-    if (targetUser.role === 'admin' && Number(targetUser.id) !== Number(actorUser.id) && !isActorSuperAdmin) return false;
-    return true;
-  };
-
-  const handleOpenVerifyModal = (reg: any) => {
-    setVerifyingReg(reg);
-    setVerifyRole('teacher');
-    setVerifyClassIds([]);
-    setVerifySectionIds([]);
-    setVerifyNotes('');
-  };
-
-  const handleConfirmVerify = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!verifyingReg) return;
-    if (verifyRole === 'teacher' && verifyClassIds.length === 0) {
-      toast.showError('Select at least one assigned class for this Teacher.');
-      return;
-    }
-    if (verifyRole === 'section_head' && verifySectionIds.length === 0) {
-      toast.showError('Select at least one school section for this Sectional Head.');
-      return;
-    }
-    try {
-      setVerifySubmitting(true);
-      const res = await api.verifyRegistration(verifyingReg.id, {
-        role: verifyRole,
-        classIds: verifyRole === 'teacher' ? verifyClassIds.map(Number) : undefined,
-        sectionIds: verifyRole === 'section_head' ? verifySectionIds.map(Number) : undefined,
-        notes: verifyNotes.trim() || undefined
-      });
-      toast.showSuccess(res.message || 'Staff registration verified and activated!');
-      setVerifyingReg(null);
-      await loadAllAdminData();
-    } catch (err: any) {
-      toast.showError(err.message || 'Verification failed.');
-    } finally {
-      setVerifySubmitting(false);
-    }
-  };
-
-  const handleConfirmReject = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!rejectingReg) return;
-    if (rejectReason.trim().length < 3) {
-      toast.showError('Please enter a clear rejection reason.');
-      return;
-    }
-    try {
-      setRejectSubmitting(true);
-      const res = await api.rejectRegistration(rejectingReg.id, rejectReason.trim());
-      toast.showSuccess(res.message || 'Registration rejected.');
-      setRejectingReg(null);
-      setRejectReason('');
-      await loadAllAdminData();
-    } catch (err: any) {
-      toast.showError(err.message || 'Failed to reject registration.');
-    } finally {
-      setRejectSubmitting(false);
-    }
-  };
-
-  const handleReopenRegistration = async (reg: any) => {
-    try {
-      const res = await api.reopenRegistration(reg.id);
-      toast.showSuccess(res.message || 'Registration reopened.');
-      await loadAllAdminData();
-    } catch (err: any) {
-      toast.showError(err.message || 'Failed to reopen registration.');
-    }
-  };
-
-  const handleSaveUserRole = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingAccount) return;
-    try {
-      setEditAccountSubmitting(true);
-      await api.updateUser(editingAccount.id, { role: editAccountRole });
-      toast.showSuccess(`Role updated for ${cleanStaffDisplayName(editingAccount.full_name)}.`);
-      setEditingAccount(null);
-      await loadAllAdminData();
-    } catch (err: any) {
-      toast.showError(err.message || 'Failed to update account role.');
-    } finally {
-      setEditAccountSubmitting(false);
-    }
-  };
-
-  const handleResetUserTempPassword = (targetUser: any) => {
-    const displayName = cleanStaffDisplayName(targetUser.full_name);
-    setConfirmState({
-      title: 'Generate Temporary Password',
-      message: `Generate a one-time temporary password for "${displayName}"? This will immediately invalidate all active sessions for this user and require a password change at their next login.`,
-      confirmLabel: 'Generate Password',
-      confirmColor: 'statusAmber',
-      onConfirm: async () => {
-        try {
-          const res = await api.resetUserPassword(targetUser.id);
-          setCopiedTempPass(false);
-          setTempPasswordModal({
-            fullName: displayName,
-            email: targetUser.email,
-            temporaryPassword: res.temporaryPassword
-          });
-        } catch (err: any) {
-          toast.showError(err.message || 'Failed to generate temporary password.');
-        }
-      }
-    });
-  };
-
-  const handleCopyTempPassword = async () => {
-    if (!tempPasswordModal) return;
-    try {
-      await navigator.clipboard.writeText(tempPasswordModal.temporaryPassword);
-      setCopiedTempPass(true);
-      toast.showSuccess('Temporary password copied to clipboard.');
-    } catch {
-      toast.showError('Copy failed — please copy manually.');
-    }
-  };
-
-  const handleCreateUser = createUserForm.onSubmit(async (transformedValues) => {
-    try {
-      const res = await api.createUser(transformedValues);
-      setShowAddUserModal(false);
-      createUserForm.reset();
-      await loadAllAdminData();
-      if (res.temporaryPassword) {
-        setCopiedTempPass(false);
-        setTempPasswordModal({
-          fullName: transformedValues.full_name,
-          email: transformedValues.email,
-          temporaryPassword: res.temporaryPassword
-        });
-      } else {
-        toast.showSuccess('Account created and verified successfully!');
-      }
-    } catch (err: any) {
-      toast.showError(err.message || 'Failed to create user.');
-    }
-  });
-
   const handleDownloadBackup = async () => {
     try {
       setBackupStatus('Generating full database JSON backup...');
@@ -553,27 +307,6 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'user
     }
   };
 
-  const handleToggleUserStatus = (targetUser: any) => {
-    const nextAccountStatus = targetUser.account_status === 'verified' ? 'suspended' : 'verified';
-    const actionLabel = nextAccountStatus === 'verified' ? 'Reactivate' : 'Suspend';
-    const displayName = cleanStaffDisplayName(targetUser.full_name);
-    setConfirmState({
-      title: `${actionLabel} User Account`,
-      message: `Are you sure you want to ${actionLabel.toLowerCase()} "${displayName}" (${targetUser.email})?${nextAccountStatus === 'suspended' ? ' Their active sessions will be invalidated immediately.' : ''}`,
-      confirmLabel: actionLabel,
-      confirmColor: nextAccountStatus === 'suspended' ? 'statusRed' : 'statusGreen',
-      onConfirm: async () => {
-        try {
-          await api.updateUser(targetUser.id, { account_status: nextAccountStatus });
-          toast.showSuccess(`Account ${actionLabel.toLowerCase()}d successfully.`);
-          await loadAllAdminData();
-        } catch (err: any) {
-          toast.showError(err.message || 'Failed to update account status.');
-        }
-      }
-    });
-  };
-
   return (
     <div>
       {/* Top Header */}
@@ -588,30 +321,10 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'user
         }}
       >
         <div>
-          <h2 style={{ margin: 0 }}>User Role Management & School Structure</h2>
+          <h2 style={{ margin: 0 }}>School Administration</h2>
         </div>
 
         <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-          <button
-            onClick={() => setActiveTab('users')}
-            className={`btn btn-sm ${activeTab === 'users' ? 'btn-primary' : 'btn-secondary'}`}
-          >
-            <Users size={14} /> User Role Management
-            {registrations.filter((r) => r.account_status === 'pending_verification').length > 0 && (
-              <span
-                className="badge"
-                style={{
-                  marginLeft: '0.35rem',
-                  background: '#f59e0b',
-                  color: '#ffffff',
-                  fontSize: '0.68rem',
-                  padding: '0.1rem 0.4rem'
-                }}
-              >
-                {registrations.filter((r) => r.account_status === 'pending_verification').length}
-              </span>
-            )}
-          </button>
           <button
             onClick={() => setActiveTab('sections')}
             className={`btn btn-sm ${activeTab === 'sections' ? 'btn-primary' : 'btn-secondary'}`}
@@ -897,7 +610,7 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'user
                                   minHeight: '28px',
                                   padding: '0.25rem 0.65rem',
                                   borderRadius: '6px',
-                                  background: '#ffffff',
+                                  background: 'var(--bg-surface)',
                                   border: '1px solid var(--border-color, #cbd5e1)',
                                   color: 'var(--primary, #2563eb)'
                                 }}
@@ -922,7 +635,7 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'user
                                     gap: '0.4rem',
                                     padding: '0.25rem 0.6rem',
                                     borderRadius: '20px',
-                                    background: '#ffffff',
+                                    background: 'var(--bg-surface)',
                                     border: '1px solid var(--border-color)',
                                     fontSize: '0.8rem',
                                     fontWeight: 500
@@ -966,7 +679,7 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'user
                                   minHeight: '28px',
                                   padding: '0.25rem 0.65rem',
                                   borderRadius: '6px',
-                                  background: '#ffffff',
+                                  background: 'var(--bg-surface)',
                                   border: '1px solid var(--border-color, #cbd5e1)',
                                   color: 'var(--primary, #2563eb)'
                                 }}
@@ -1104,312 +817,6 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'user
         />
       )}
 
-      {/* Tab 1: User Role Management (Pending Registrations Verification + System Role Governance) */}
-      {activeTab === 'users' && (
-        <Stack gap="lg">
-          {/* 1A. Unverified / Pending Verification & Rejected Registrations Queue */}
-          <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-            <div
-              style={{
-                padding: '1.15rem 1.5rem',
-                borderBottom: '1px solid var(--border-color)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: '0.75rem'
-              }}
-            >
-              <div>
-                <Group gap="xs">
-                  <Clock size={18} color="#d97706" />
-                  <h3 style={{ fontSize: '1.05rem', margin: 0 }}>Staff Registration Requests</h3>
-                  <Badge color="amber" variant="light" size="sm">
-                    {registrations.filter((r) => r.account_status === 'pending_verification').length} Pending
-                  </Badge>
-                </Group>
-                <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', margin: '0.2rem 0 0' }}>
-                  Review self-registered staff requests, assign Teacher or Sectional Head roles, and verify access before Staff Directory entry.
-                </p>
-              </div>
-              <SegmentedControl
-                size="xs"
-                value={regStatusFilter}
-                onChange={(v) => setRegStatusFilter(v as any)}
-                data={[
-                  {
-                    label: `Pending (${registrations.filter((r) => r.account_status === 'pending_verification').length})`,
-                    value: 'pending_verification'
-                  },
-                  {
-                    label: `Rejected (${registrations.filter((r) => r.account_status === 'rejected').length})`,
-                    value: 'rejected'
-                  },
-                  { label: 'All Requests', value: 'all' }
-                ]}
-              />
-            </div>
-
-            {(() => {
-              const filteredRegs = registrations.filter((r) =>
-                regStatusFilter === 'all'
-                  ? ['pending_verification', 'rejected'].includes(r.account_status)
-                  : r.account_status === regStatusFilter
-              );
-              if (filteredRegs.length === 0) {
-                return (
-                  <div style={{ padding: '2rem 1.5rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.875rem' }}>
-                    No {regStatusFilter === 'rejected' ? 'rejected' : 'pending verification'} staff registrations right now.
-                  </div>
-                );
-              }
-              return (
-                <div className="table-responsive">
-                  <Table verticalSpacing="sm" horizontalSpacing="md" highlightOnHover>
-                    <Table.Thead>
-                      <Table.Tr>
-                        <Table.Th>Staff Name & ID</Table.Th>
-                        <Table.Th>Email & Phone</Table.Th>
-                        <Table.Th style={{ whiteSpace: 'nowrap' }}>Status</Table.Th>
-                        <Table.Th style={{ whiteSpace: 'nowrap' }}>Submitted</Table.Th>
-                        <Table.Th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Actions</Table.Th>
-                      </Table.Tr>
-                    </Table.Thead>
-                    <Table.Tbody>
-                      {filteredRegs.map((reg) => (
-                        <Table.Tr key={reg.id}>
-                          <Table.Td>
-                            <div style={{ fontWeight: 600 }}>{cleanStaffDisplayName(reg.full_name)}</div>
-                            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                              ID: <code>{reg.staff_id || reg.username}</code>
-                            </div>
-                          </Table.Td>
-                          <Table.Td>
-                            <div style={{ fontSize: '0.85rem' }}>{reg.email}</div>
-                            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                              {reg.phone_number || 'No phone provided'}
-                            </div>
-                          </Table.Td>
-                          <Table.Td style={{ whiteSpace: 'nowrap' }}>
-                            {reg.account_status === 'pending_verification' ? (
-                              <Badge color="amber" variant="light" size="sm">Pending Verification</Badge>
-                            ) : (
-                              <Tooltip label={reg.rejection_reason || 'Rejected'}>
-                                <Badge color="red" variant="light" size="sm">Rejected</Badge>
-                              </Tooltip>
-                            )}
-                          </Table.Td>
-                          <Table.Td style={{ whiteSpace: 'nowrap' }}>
-                            <Text size="xs" c="dimmed">
-                              {reg.created_at ? new Date(reg.created_at).toLocaleDateString() : '—'}
-                            </Text>
-                          </Table.Td>
-                          <Table.Td style={{ whiteSpace: 'nowrap' }}>
-                            <Group gap={6} justify="flex-end" wrap="nowrap">
-                              <Tooltip label="View Registration Details">
-                                <ActionIcon variant="subtle" color="gray" onClick={() => setViewingReg(reg)}>
-                                  <Eye size={16} />
-                                </ActionIcon>
-                              </Tooltip>
-                              {reg.account_status === 'pending_verification' && (
-                                <>
-                                  <Button
-                                    size="xs"
-                                    color="statusGreen"
-                                    variant="light"
-                                    leftSection={<CheckCircle2 size={14} />}
-                                    onClick={() => handleOpenVerifyModal(reg)}
-                                  >
-                                    Verify
-                                  </Button>
-                                  <Button
-                                    size="xs"
-                                    color="red"
-                                    variant="subtle"
-                                    leftSection={<XCircle size={14} />}
-                                    onClick={() => {
-                                      setRejectingReg(reg);
-                                      setRejectReason('');
-                                    }}
-                                  >
-                                    Reject
-                                  </Button>
-                                </>
-                              )}
-                              {reg.account_status === 'rejected' && (
-                                <Button
-                                  size="xs"
-                                  color="blue"
-                                  variant="light"
-                                  leftSection={<RotateCcw size={13} />}
-                                  onClick={() => handleReopenRegistration(reg)}
-                                >
-                                  Reopen
-                                </Button>
-                              )}
-                            </Group>
-                          </Table.Td>
-                        </Table.Tr>
-                      ))}
-                    </Table.Tbody>
-                  </Table>
-                </div>
-              );
-            })()}
-          </div>
-
-          {/* 1B. Verified System Accounts & 4-Role Access Governance */}
-          <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-            <div
-              style={{
-                padding: '1.15rem 1.5rem',
-                borderBottom: '1px solid var(--border-color)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: '0.75rem'
-              }}
-            >
-              <div>
-                <h3 style={{ fontSize: '1.05rem', margin: 0 }}>System User Accounts & Role Governance</h3>
-                <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', margin: '0.2rem 0 0' }}>
-                  4-Role Security Model: Super Admin (Developers), Admin (Principal), Sectional Head, and Teacher.
-                </p>
-              </div>
-              <Group gap="xs">
-                {onNavigate && (
-                  <Button variant="default" size="xs" onClick={() => onNavigate('staff')}>
-                    Open Staff Directory
-                  </Button>
-                )}
-                <Button size="xs" color="refinedBlue" leftSection={<UserPlus size={14} />} onClick={() => setShowAddUserModal(true)}>
-                  Provision Account
-                </Button>
-              </Group>
-            </div>
-
-            <div className="table-responsive">
-              <Table verticalSpacing="sm" horizontalSpacing="md" highlightOnHover>
-                <Table.Thead>
-                  <Table.Tr>
-                    <Table.Th>Full Name & Staff ID</Table.Th>
-                    <Table.Th>Login Email</Table.Th>
-                    <Table.Th style={{ whiteSpace: 'nowrap' }}>System Role</Table.Th>
-                    <Table.Th style={{ whiteSpace: 'nowrap' }}>Status</Table.Th>
-                    <Table.Th style={{ whiteSpace: 'nowrap' }}>Last Login</Table.Th>
-                    <Table.Th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Account Controls</Table.Th>
-                  </Table.Tr>
-                </Table.Thead>
-                <Table.Tbody>
-                  {users
-                    .filter((u) => ['verified', 'suspended'].includes(u.account_status || 'verified'))
-                    .map((u) => {
-                      const canManage = canActorManageTarget(u);
-                      const canReset = canActorResetPassword(u);
-                      const isSuspended = u.account_status === 'suspended' || !u.is_active;
-                      const roleColor =
-                        u.role === 'super_admin'
-                          ? 'grape'
-                          : u.role === 'admin'
-                          ? 'indigo'
-                          : u.role === 'section_head'
-                          ? 'teal'
-                          : 'blue';
-
-                      return (
-                        <Table.Tr key={u.id}>
-                          <Table.Td>
-                            <div style={{ fontWeight: 600 }}>{cleanStaffDisplayName(u.full_name)}</div>
-                            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                              {u.role === 'super_admin' ? 'System Account' : <>ID: <code>{u.staff_id || u.username}</code></>}
-                            </div>
-                          </Table.Td>
-                          <Table.Td style={{ whiteSpace: 'nowrap' }}>
-                            <Text size="sm">{u.email}</Text>
-                          </Table.Td>
-                          <Table.Td style={{ whiteSpace: 'nowrap' }}>
-                            <Badge color={roleColor} variant="light" size="sm">
-                              {getRoleDisplayLabel(u.role)}
-                            </Badge>
-                          </Table.Td>
-                          <Table.Td style={{ whiteSpace: 'nowrap' }}>
-                            <Badge color={isSuspended ? 'red' : 'green'} variant="dot" size="sm">
-                              {isSuspended ? 'Suspended' : 'Verified'}
-                            </Badge>
-                          </Table.Td>
-                          <Table.Td style={{ whiteSpace: 'nowrap' }}>
-                            <Text size="xs" c="dimmed">
-                              {u.last_login_at ? new Date(u.last_login_at).toLocaleString() : 'Never'}
-                            </Text>
-                          </Table.Td>
-                          <Table.Td style={{ whiteSpace: 'nowrap' }}>
-                            <Group gap={6} justify="flex-end" wrap="nowrap">
-                              <Tooltip
-                                label={
-                                  canManage
-                                    ? 'Change System Role'
-                                    : u.role === 'super_admin'
-                                    ? 'Only a Super Admin can manage Super Admin accounts'
-                                    : Number(u.id) === Number(actorUser?.id)
-                                    ? 'You cannot change your own role'
-                                    : 'Only a Super Admin can change Admin roles'
-                                }
-                              >
-                                <ActionIcon
-                                  variant="subtle"
-                                  color="blue"
-                                  disabled={!canManage}
-                                  style={!canManage ? { backgroundColor: 'transparent', opacity: 0.35 } : undefined}
-                                  onClick={() => {
-                                    setEditingAccount(u);
-                                    setEditAccountRole(u.role);
-                                  }}
-                                >
-                                  <Edit3 size={15} />
-                                </ActionIcon>
-                              </Tooltip>
-
-                              <Tooltip
-                                label={
-                                  canReset
-                                    ? 'Generate One-Time Temporary Password'
-                                    : 'Super Admin required to reset credentials for this account'
-                                }
-                              >
-                                <ActionIcon
-                                  variant="subtle"
-                                  color="amber"
-                                  disabled={!canReset}
-                                  style={!canReset ? { backgroundColor: 'transparent', opacity: 0.35 } : undefined}
-                                  onClick={() => handleResetUserTempPassword(u)}
-                                >
-                                  <KeyRound size={15} />
-                                </ActionIcon>
-                              </Tooltip>
-
-                              <Button
-                                size="xs"
-                                variant={isSuspended ? 'light' : 'subtle'}
-                                color={isSuspended ? 'green' : 'red'}
-                                disabled={!canManage}
-                                style={!canManage ? { backgroundColor: 'transparent', opacity: 0.35 } : undefined}
-                                onClick={() => handleToggleUserStatus(u)}
-                              >
-                                {isSuspended ? 'Reactivate' : 'Suspend'}
-                              </Button>
-                            </Group>
-                          </Table.Td>
-                        </Table.Tr>
-                      );
-                    })}
-                </Table.Tbody>
-              </Table>
-            </div>
-          </div>
-        </Stack>
-      )}
-
       {/* Tab 3: Backup & Recovery */}
       {activeTab === 'backup' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
@@ -1504,367 +911,6 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'user
           </div>
         </div>
       )}
-
-      {/* Add Account Modal powered by @mantine/form */}
-      <Modal
-        opened={showAddUserModal}
-        onClose={() => setShowAddUserModal(false)}
-        title={
-          <Group gap="xs">
-            <UserPlus size={18} color="var(--primary, #2563eb)" />
-            <Text fw={650} size="md">Provision Verified User Account</Text>
-          </Group>
-        }
-        size="md"
-        radius="md"
-        centered
-      >
-        <form onSubmit={handleCreateUser}>
-          <Stack gap="sm">
-            <TextInput
-              label="Full Name"
-              required
-              placeholder="e.g. Mrs. Sunethra Jayasinghe"
-              key={createUserForm.key('full_name')}
-              {...createUserForm.getInputProps('full_name')}
-            />
-
-            <TextInput
-              label="Staff ID (Optional for Super Admin)"
-              placeholder="e.g. STF-105"
-              key={createUserForm.key('staff_id')}
-              {...createUserForm.getInputProps('staff_id')}
-            />
-
-            <TextInput
-              label="Email Address (Login Username)"
-              required
-              type="email"
-              placeholder="teacher@skoolsys.edu"
-              key={createUserForm.key('email')}
-              {...createUserForm.getInputProps('email')}
-            />
-
-            <TextInput
-              label="Phone Number"
-              placeholder="+94 77 000 0000"
-              key={createUserForm.key('phone_number')}
-              {...createUserForm.getInputProps('phone_number')}
-            />
-
-            <Select
-              label="System Role"
-              required
-              data={[
-                { value: 'teacher', label: 'Teacher' },
-                { value: 'section_head', label: 'Sectional Head' },
-                ...(isActorSuperAdmin
-                  ? [
-                      { value: 'admin', label: 'Admin (Principal)' },
-                      { value: 'super_admin', label: 'Super Admin (Developer)' }
-                    ]
-                  : [])
-              ]}
-              key={createUserForm.key('role')}
-              {...createUserForm.getInputProps('role')}
-            />
-
-            <Textarea
-              label="Description / Responsibilities"
-              minRows={2}
-              placeholder="Optional role or teaching notes..."
-              key={createUserForm.key('description')}
-              {...createUserForm.getInputProps('description')}
-            />
-
-            <PasswordInput
-              label="Initial Password (Leave blank to auto-generate one-time credential)"
-              placeholder="Leave blank to generate secure temporary password"
-              description="If provided manually, must be >= 8 characters with letters and numbers."
-              key={createUserForm.key('password')}
-              {...createUserForm.getInputProps('password')}
-            />
-
-            <Group justify="flex-end" gap="sm" mt="md">
-              <Button variant="default" onClick={() => setShowAddUserModal(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" color="refinedBlue" loading={createUserForm.submitting}>
-                Create & Verify Account
-              </Button>
-            </Group>
-          </Stack>
-        </form>
-      </Modal>
-
-      {/* Registration Details Modal */}
-      <Modal
-        opened={Boolean(viewingReg)}
-        onClose={() => setViewingReg(null)}
-        title={<Text fw={700}>Registration Application Details</Text>}
-        size="md"
-        centered
-      >
-        {viewingReg && (
-          <Stack gap="sm">
-            <Paper withBorder p="md" radius="md">
-              <Stack gap={6}>
-                <Group justify="space-between">
-                  <Text size="xs" c="dimmed">Full Name</Text>
-                  <Text size="sm" fw={600}>{cleanStaffDisplayName(viewingReg.full_name)}</Text>
-                </Group>
-                <Group justify="space-between">
-                  <Text size="xs" c="dimmed">Staff ID</Text>
-                  <Text size="sm" fw={600}>{viewingReg.staff_id || viewingReg.username}</Text>
-                </Group>
-                <Group justify="space-between">
-                  <Text size="xs" c="dimmed">Login Email</Text>
-                  <Text size="sm">{viewingReg.email}</Text>
-                </Group>
-                <Group justify="space-between">
-                  <Text size="xs" c="dimmed">Phone Number</Text>
-                  <Text size="sm">{viewingReg.phone_number || 'Not provided'}</Text>
-                </Group>
-                <Group justify="space-between">
-                  <Text size="xs" c="dimmed">Status</Text>
-                  <Badge color={viewingReg.account_status === 'pending_verification' ? 'amber' : 'red'}>
-                    {viewingReg.account_status === 'pending_verification' ? 'Pending Verification' : 'Rejected'}
-                  </Badge>
-                </Group>
-              </Stack>
-            </Paper>
-            <Paper withBorder p="md" radius="md">
-              <Text size="xs" c="dimmed" mb={4}>Applicant Description / Responsibilities</Text>
-              <Text size="sm">{viewingReg.description || 'No description submitted.'}</Text>
-            </Paper>
-            {viewingReg.rejection_reason && (
-              <Alert color="red" variant="light" title="Rejection Reason">
-                <Text size="xs">{viewingReg.rejection_reason}</Text>
-              </Alert>
-            )}
-            <Group justify="flex-end" mt="xs">
-              <Button variant="default" onClick={() => setViewingReg(null)}>Close</Button>
-              {viewingReg.account_status === 'pending_verification' && (
-                <Button
-                  color="statusGreen"
-                  onClick={() => {
-                    const target = viewingReg;
-                    setViewingReg(null);
-                    handleOpenVerifyModal(target);
-                  }}
-                >
-                  Proceed to Verify
-                </Button>
-              )}
-            </Group>
-          </Stack>
-        )}
-      </Modal>
-
-      {/* Verify Staff Registration Modal (Step A: Role, Step B: Dynamic Class / Section Access) */}
-      <Modal
-        opened={Boolean(verifyingReg)}
-        onClose={() => setVerifyingReg(null)}
-        title={<Text fw={700}>Verify Registration & Assign Access</Text>}
-        size="lg"
-        centered
-      >
-        {verifyingReg && (
-          <form onSubmit={handleConfirmVerify}>
-            <Stack gap="md">
-              <Paper withBorder p="sm" radius="md" bg="var(--mantine-color-gray-0)">
-                <Group justify="space-between">
-                  <div>
-                    <Text fw={700} size="sm">{cleanStaffDisplayName(verifyingReg.full_name)}</Text>
-                    <Text size="xs" c="dimmed">
-                      ID: {verifyingReg.staff_id || verifyingReg.username} • {verifyingReg.email}
-                    </Text>
-                  </div>
-                  <Badge color="amber" variant="light">Pending Verification</Badge>
-                </Group>
-              </Paper>
-
-              <div>
-                <Text size="sm" fw={600} mb={6}>A. Assign System Role *</Text>
-                <SegmentedControl
-                  fullWidth
-                  value={verifyRole}
-                  onChange={(val) => setVerifyRole(val as 'teacher' | 'section_head')}
-                  data={[
-                    { label: 'Teacher', value: 'teacher' },
-                    { label: 'Sectional Head', value: 'section_head' }
-                  ]}
-                />
-              </div>
-
-              {verifyRole === 'teacher' ? (
-                <MultiSelect
-                  label="B. Assign Classes (One or multiple) *"
-                  description="Dynamically populated from Class Directory"
-                  placeholder="Search and select classes (e.g. 6A, 6B)..."
-                  searchable
-                  required
-                  value={verifyClassIds}
-                  onChange={setVerifyClassIds}
-                  data={classes.map((c) => ({
-                    value: String(c.id),
-                    label: `${c.name} — Grade ${c.grade}${c.section_name ? ` (${c.section_name})` : ''}`
-                  }))}
-                />
-              ) : (
-                <MultiSelect
-                  label="B. Assign School Sections (One or multiple) *"
-                  description="Dynamically populated from School Section Structure"
-                  placeholder="Search and select school sections..."
-                  searchable
-                  required
-                  value={verifySectionIds}
-                  onChange={setVerifySectionIds}
-                  data={sections.map((s) => ({
-                    value: String(s.id),
-                    label: `${s.name}${s.grade_range ? ` (Grades ${s.grade_range})` : ''}`
-                  }))}
-                />
-              )}
-
-              <Textarea
-                label="Verification Notes (Optional)"
-                placeholder="e.g. Verified homeroom responsibility for Grade 6A"
-                minRows={2}
-                value={verifyNotes}
-                onChange={(e) => setVerifyNotes(e.currentTarget.value)}
-              />
-
-              <Group justify="flex-end" mt="xs">
-                <Button variant="default" onClick={() => setVerifyingReg(null)}>Cancel</Button>
-                <Button type="submit" color="statusGreen" loading={verifySubmitting} leftSection={<CheckCircle2 size={16} />}>
-                  Confirm Verification & Activate
-                </Button>
-              </Group>
-            </Stack>
-          </form>
-        )}
-      </Modal>
-
-      {/* Reject Registration Modal */}
-      <Modal
-        opened={Boolean(rejectingReg)}
-        onClose={() => setRejectingReg(null)}
-        title={<Text fw={700} c="red">Reject Staff Registration</Text>}
-        size="md"
-        centered
-      >
-        {rejectingReg && (
-          <form onSubmit={handleConfirmReject}>
-            <Stack gap="sm">
-              <Text size="sm">
-                Reject registration request from <strong>{cleanStaffDisplayName(rejectingReg.full_name)}</strong> ({rejectingReg.email})?
-              </Text>
-              <Textarea
-                label="Rejection Reason *"
-                description="Shown to the applicant if they revise and resubmit their registration."
-                placeholder="e.g. Invalid Staff ID — please verify your school code with the office and resubmit."
-                required
-                minRows={3}
-                value={rejectReason}
-                onChange={(e) => setRejectReason(e.currentTarget.value)}
-              />
-              <Group justify="flex-end" mt="xs">
-                <Button variant="default" onClick={() => setRejectingReg(null)}>Cancel</Button>
-                <Button type="submit" color="red" loading={rejectSubmitting}>
-                  Confirm Rejection
-                </Button>
-              </Group>
-            </Stack>
-          </form>
-        )}
-      </Modal>
-
-      {/* Change Account Role Modal */}
-      <Modal
-        opened={Boolean(editingAccount)}
-        onClose={() => setEditingAccount(null)}
-        title={<Text fw={700}>Update System Role</Text>}
-        size="sm"
-        centered
-      >
-        {editingAccount && (
-          <form onSubmit={handleSaveUserRole}>
-            <Stack gap="sm">
-              <Text size="sm">
-                Account: <strong>{cleanStaffDisplayName(editingAccount.full_name)}</strong> ({editingAccount.email})
-              </Text>
-              <Select
-                label="System Role"
-                required
-                value={editAccountRole}
-                onChange={(val) => val && setEditAccountRole(val)}
-                data={[
-                  { value: 'teacher', label: 'Teacher' },
-                  { value: 'section_head', label: 'Sectional Head' },
-                  ...(isActorSuperAdmin
-                    ? [
-                        { value: 'admin', label: 'Admin (Principal)' },
-                        { value: 'super_admin', label: 'Super Admin (Developer)' }
-                      ]
-                    : [])
-                ]}
-              />
-              <Group justify="flex-end" mt="xs">
-                <Button variant="default" onClick={() => setEditingAccount(null)}>Cancel</Button>
-                <Button type="submit" color="refinedBlue" loading={editAccountSubmitting}>
-                  Save Role
-                </Button>
-              </Group>
-            </Stack>
-          </form>
-        )}
-      </Modal>
-
-      {/* One-Time Temporary Password Modal */}
-      <Modal
-        opened={Boolean(tempPasswordModal)}
-        onClose={() => setTempPasswordModal(null)}
-        title={
-          <Group gap="xs">
-            <KeyRound size={18} color="#1e40af" />
-            <Text fw={700}>One-Time Temporary Password</Text>
-          </Group>
-        }
-        size="md"
-        centered
-      >
-        {tempPasswordModal && (
-          <Stack gap="md">
-            <Alert icon={<AlertTriangle size={16} />} color="amber" variant="light">
-              <Text size="xs">
-                This temporary credential is shown <strong>only once</strong>. Copy and deliver it securely to <strong>{tempPasswordModal.fullName}</strong> ({tempPasswordModal.email}). They will be forced to change it at their next login.
-              </Text>
-            </Alert>
-            <Paper withBorder p="md" radius="md" bg="var(--mantine-color-gray-0)">
-              <Group justify="space-between" align="center">
-                <code style={{ fontSize: '1.15rem', fontWeight: 700, letterSpacing: '0.06em' }}>
-                  {tempPasswordModal.temporaryPassword}
-                </code>
-                <Button
-                  size="xs"
-                  variant={copiedTempPass ? 'filled' : 'light'}
-                  color={copiedTempPass ? 'statusGreen' : 'refinedBlue'}
-                  leftSection={copiedTempPass ? <Check size={14} /> : <Copy size={14} />}
-                  onClick={handleCopyTempPassword}
-                >
-                  {copiedTempPass ? 'Copied' : 'Copy'}
-                </Button>
-              </Group>
-            </Paper>
-            <Group justify="flex-end">
-              <Button onClick={() => setTempPasswordModal(null)} color="refinedBlue">
-                Done
-              </Button>
-            </Group>
-          </Stack>
-        )}
-      </Modal>
 
       {/* 1. Add / Edit Section Modal powered by @mantine/form */}
       <Modal
@@ -1966,7 +1012,7 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'user
                           <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Grade {cls.grade}</span>
                         </div>
                         {isOtherSection && (
-                          <span className="badge" style={{ fontSize: '0.7rem', background: '#fee2e2', color: '#991b1b' }}>
+                          <span className="badge" style={{ fontSize: '0.7rem', background: 'var(--absent-bg)', color: 'var(--absent)' }}>
                             Currently in {cls.section_name || 'other section'}
                           </span>
                         )}

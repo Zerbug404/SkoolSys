@@ -64,7 +64,7 @@ router.get('/classes', requireAuth, (req, res) => {
       (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = c.id AND e.status = 'enrolled') as student_count
     FROM classes c
     LEFT JOIN sections sec ON c.section_id = sec.id
-    LEFT JOIN users u ON c.class_teacher_id = u.id
+    LEFT JOIN staff u ON c.class_teacher_id = u.id
     WHERE 1=1
   `;
   const params: any[] = [];
@@ -89,15 +89,15 @@ router.get('/classes', requireAuth, (req, res) => {
   // Also attach all assigned class teachers per class
   for (const cls of classes) {
     const teachers = db.prepare(`
-      SELECT DISTINCT u.id, u.full_name, u.email
+      SELECT DISTINCT u.id, u.full_name, u.contact_email as email
       FROM teacher_assignments ta
-      JOIN users u ON ta.teacher_id = u.id
+      JOIN staff u ON ta.teacher_id = u.id
       WHERE ta.class_id = ? AND ta.assignment_type = 'class_teacher'
     `).all(cls.id) as any[];
 
     // Include primary class_teacher_id if not in list
     if (cls.class_teacher_id && !teachers.some((t: any) => t.id === cls.class_teacher_id)) {
-      const primaryTeacher = db.prepare('SELECT id, full_name, email FROM users WHERE id = ?').get(cls.class_teacher_id) as any;
+      const primaryTeacher = db.prepare('SELECT id, full_name, contact_email as email FROM staff WHERE id = ?').get(cls.class_teacher_id) as any;
       if (primaryTeacher) teachers.unshift(primaryTeacher);
     }
     cls.class_teachers = teachers;
@@ -113,7 +113,7 @@ router.get('/classes/:id/roster', requireAuth, (req, res) => {
   const classInfo = db.prepare(`
     SELECT c.*, u.full_name as class_teacher_name
     FROM classes c
-    LEFT JOIN users u ON c.class_teacher_id = u.id
+    LEFT JOIN staff u ON c.class_teacher_id = u.id
     WHERE c.id = ?
   `).get(classId) as any;
 
@@ -246,7 +246,7 @@ router.post('/classes', requireAuth, requireRole(['admin', 'super_admin']), (req
       res.status(400).json({ error: 'Invalid class_teacher_id.', code: 'INVALID_TEACHER_ID' });
       return;
     }
-    const teacherExists = db.prepare('SELECT id, full_name, is_active FROM users WHERE id = ?').get(targetTeacherId) as any;
+    const teacherExists = db.prepare('SELECT id, full_name, is_active FROM staff WHERE id = ?').get(targetTeacherId) as any;
     if (!teacherExists || !teacherExists.is_active) {
       res.status(400).json({ error: 'Assigned teacher not found or is deactivated.', code: 'TEACHER_NOT_ACTIVE' });
       return;
@@ -288,7 +288,7 @@ router.post('/classes', requireAuth, requireRole(['admin', 'super_admin']), (req
       SELECT c.*, sec.name as section_name, u.full_name as class_teacher_name
       FROM classes c
       LEFT JOIN sections sec ON c.section_id = sec.id
-      LEFT JOIN users u ON c.class_teacher_id = u.id
+      LEFT JOIN staff u ON c.class_teacher_id = u.id
       WHERE c.id = ?
     `).get(classId);
 
@@ -373,7 +373,7 @@ router.put('/classes/:id', requireAuth, requireRole(['admin', 'super_admin']), (
         res.status(400).json({ error: 'Invalid class_teacher_id.', code: 'INVALID_TEACHER_ID' });
         return;
       }
-      const teacherExists = db.prepare('SELECT id, full_name, is_active FROM users WHERE id = ?').get(targetTeacherId) as any;
+      const teacherExists = db.prepare('SELECT id, full_name, is_active FROM staff WHERE id = ?').get(targetTeacherId) as any;
       if (!teacherExists || !teacherExists.is_active) {
         res.status(400).json({ error: 'Assigned teacher not found or is deactivated.', code: 'TEACHER_NOT_ACTIVE' });
         return;
@@ -421,7 +421,7 @@ router.put('/classes/:id', requireAuth, requireRole(['admin', 'super_admin']), (
         (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = c.id AND e.status = 'enrolled') as student_count
       FROM classes c
       LEFT JOIN sections sec ON c.section_id = sec.id
-      LEFT JOIN users u ON c.class_teacher_id = u.id
+      LEFT JOIN staff u ON c.class_teacher_id = u.id
       WHERE c.id = ?
     `).get(classId);
 
@@ -692,20 +692,20 @@ router.get('/sections', requireAuth, (req, res) => {
         SELECT c.*, u.full_name as class_teacher_name,
           (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = c.id AND e.status = 'enrolled') as student_count
         FROM classes c
-        LEFT JOIN users u ON c.class_teacher_id = u.id
+        LEFT JOIN staff u ON c.class_teacher_id = u.id
         WHERE c.section_id = ?
         ORDER BY c.grade ASC, c.name ASC
       `).all(sec.id) as any[];
 
       for (const cls of secClasses) {
         const teachers = db.prepare(`
-          SELECT DISTINCT u.id, u.full_name, u.email
+          SELECT DISTINCT u.id, u.full_name, u.contact_email as email
           FROM teacher_assignments ta
-          JOIN users u ON ta.teacher_id = u.id
+          JOIN staff u ON ta.teacher_id = u.id
           WHERE ta.class_id = ? AND ta.assignment_type = 'class_teacher'
         `).all(cls.id) as any[];
         if (cls.class_teacher_id && !teachers.some((t: any) => t.id === cls.class_teacher_id)) {
-          const pt = db.prepare('SELECT id, full_name, email FROM users WHERE id = ?').get(cls.class_teacher_id) as any;
+          const pt = db.prepare('SELECT id, full_name, contact_email as email FROM staff WHERE id = ?').get(cls.class_teacher_id) as any;
           if (pt) teachers.unshift(pt);
         }
         cls.class_teachers = teachers;
@@ -714,9 +714,11 @@ router.get('/sections', requireAuth, (req, res) => {
 
       // Assigned section heads
       sec.section_heads = db.prepare(`
-        SELECT sha.id as assignment_id, u.id, u.full_name, u.email, u.username, sha.assigned_at
+        SELECT sha.id as assignment_id, u.id, u.full_name, u.contact_email as email,
+               COALESCE(sp.staff_id, 'staff-' || u.id) as username, sha.assigned_at
         FROM section_head_assignments sha
-        JOIN users u ON sha.user_id = u.id
+        JOIN staff u ON sha.user_id = u.id
+        LEFT JOIN staff_profiles sp ON sp.user_id = u.id
         WHERE sha.section_id = ?
         ORDER BY u.full_name ASC
       `).all(sec.id);
@@ -756,20 +758,20 @@ router.get('/sections/:id', requireAuth, (req, res) => {
     SELECT c.*, u.full_name as class_teacher_name,
       (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = c.id AND e.status = 'enrolled') as student_count
     FROM classes c
-    LEFT JOIN users u ON c.class_teacher_id = u.id
+    LEFT JOIN staff u ON c.class_teacher_id = u.id
     WHERE c.section_id = ?
     ORDER BY c.grade ASC, c.name ASC
   `).all(sectionId) as any[];
 
   for (const cls of secClasses) {
     const teachers = db.prepare(`
-      SELECT DISTINCT u.id, u.full_name, u.email
+      SELECT DISTINCT u.id, u.full_name, u.contact_email as email
       FROM teacher_assignments ta
-      JOIN users u ON ta.teacher_id = u.id
+      JOIN staff u ON ta.teacher_id = u.id
       WHERE ta.class_id = ? AND ta.assignment_type = 'class_teacher'
     `).all(cls.id) as any[];
     if (cls.class_teacher_id && !teachers.some((t: any) => t.id === cls.class_teacher_id)) {
-      const pt = db.prepare('SELECT id, full_name, email FROM users WHERE id = ?').get(cls.class_teacher_id) as any;
+      const pt = db.prepare('SELECT id, full_name, contact_email as email FROM staff WHERE id = ?').get(cls.class_teacher_id) as any;
       if (pt) teachers.unshift(pt);
     }
     cls.class_teachers = teachers;
@@ -777,9 +779,11 @@ router.get('/sections/:id', requireAuth, (req, res) => {
   section.classes = secClasses;
 
   section.section_heads = db.prepare(`
-    SELECT sha.id as assignment_id, u.id, u.full_name, u.email, u.username, sha.assigned_at
+    SELECT sha.id as assignment_id, u.id, u.full_name, u.contact_email as email,
+           COALESCE(sp.staff_id, 'staff-' || u.id) as username, sha.assigned_at
     FROM section_head_assignments sha
-    JOIN users u ON sha.user_id = u.id
+    JOIN staff u ON sha.user_id = u.id
+    LEFT JOIN staff_profiles sp ON sp.user_id = u.id
     WHERE sha.section_id = ?
     ORDER BY u.full_name ASC
   `).all(sectionId);
@@ -963,7 +967,7 @@ router.post('/sections/:id/heads', requireAuth, requireRole(['admin', 'super_adm
     return;
   }
 
-  const targetUser = db.prepare('SELECT id, full_name FROM users WHERE id = ?').get(Number(targetUserId)) as any;
+  const targetUser = db.prepare('SELECT id, full_name FROM staff WHERE id = ?').get(Number(targetUserId)) as any;
   if (!targetUser) {
     res.status(404).json({ error: 'User not found.' });
     return;
@@ -1028,16 +1032,22 @@ router.get('/classes/:id/teachers', requireAuth, (req, res) => {
   }
 
   const teachers = db.prepare(`
-    SELECT DISTINCT u.id, u.full_name, u.email, u.username, ta.id as assignment_id
+    SELECT DISTINCT u.id, u.full_name, u.contact_email as email, COALESCE(sp.staff_id, 'staff-' || u.id) as username, ta.id as assignment_id
     FROM teacher_assignments ta
-    JOIN users u ON ta.teacher_id = u.id
+    JOIN staff u ON ta.teacher_id = u.id
+    LEFT JOIN staff_profiles sp ON sp.user_id = u.id
     WHERE ta.class_id = ? AND ta.assignment_type = 'class_teacher'
     ORDER BY u.full_name ASC
   `).all(classId) as any[];
 
   // Also include primary class_teacher_id if set and not in list
   if (cls.class_teacher_id && !teachers.some((t: any) => t.id === cls.class_teacher_id)) {
-    const pt = db.prepare('SELECT id, full_name, email, username FROM users WHERE id = ?').get(cls.class_teacher_id) as any;
+    const pt = db.prepare(`
+      SELECT u.id, u.full_name, u.contact_email as email, COALESCE(sp.staff_id, 'staff-' || u.id) as username
+      FROM staff u
+      LEFT JOIN staff_profiles sp ON sp.user_id = u.id
+      WHERE u.id = ?
+    `).get(cls.class_teacher_id) as any;
     if (pt) {
       pt.assignment_id = null;
       teachers.unshift(pt);
@@ -1063,7 +1073,7 @@ router.post('/classes/:id/teachers', requireAuth, requireRole(['admin', 'super_a
     return;
   }
 
-  const teacher = db.prepare('SELECT id, full_name FROM users WHERE id = ?').get(Number(targetTeacherId)) as any;
+  const teacher = db.prepare('SELECT id, full_name FROM staff WHERE id = ?').get(Number(targetTeacherId)) as any;
   if (!teacher) {
     res.status(404).json({ error: 'Teacher not found.' });
     return;
@@ -1246,20 +1256,20 @@ router.get('/dashboard-summary', requireAuth, (req, res) => {
       sec.attendance_rate = secTotal > 0 ? Math.round(((sec.present + secLate) / secTotal) * 100) : null;
 
       const heads = db.prepare(`
-        SELECT u.id, u.full_name, u.email
+        SELECT u.id, u.full_name, u.contact_email as email
         FROM section_head_assignments sha
-        JOIN users u ON sha.user_id = u.id
+        JOIN staff u ON sha.user_id = u.id
         WHERE sha.section_id = ?
       `).all(sec.id);
       sec.section_heads = heads;
       sec.classes = secClasses;
     }
 
-    // 5. Pending self-registration requests count (Admin/Super Admin only)
+    // 5. Pending Google access requests count (Admin/Super Admin only)
     const pendingRegRow = db.prepare(`
       SELECT COUNT(*) as count
-      FROM users
-      WHERE account_status = 'pending_verification'
+      FROM access_requests
+      WHERE status = 'pending'
     `).get() as { count: number };
     const pendingRegistrationsCount = Number(pendingRegRow?.count || 0);
 
@@ -1475,9 +1485,9 @@ router.get('/staff', requireAuth, (req, res) => {
 
   let sql = `
     SELECT DISTINCT u.id, u.full_name
-    FROM users u
+    FROM staff u
     WHERE u.role IN ('section_head', 'teacher')
-      AND u.account_status IN ('verified', 'suspended')
+      AND u.is_quarantined = 0
   `;
   const params: number[] = [];
 

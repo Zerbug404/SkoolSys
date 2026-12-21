@@ -297,6 +297,46 @@ describe('Full-System Playwright E2E Suite (Calendar, Staff Profile, Security & 
     await page.locator('.nav-item').filter({ hasText: 'Attendance' }).first().click();
     await page.waitForSelector('text=Exam Day: Mid-Term Written Exams', { timeout: 8000 });
     await page.waitForSelector('text=Student attendance roll-call is active', { timeout: 6000 });
+
+    // Configure Academic Period (Start Date -> End Date) inside Yearly School Calendar
+    await page.locator('.nav-item').filter({ hasText: 'School Settings' }).click();
+    await page.locator('[role="tab"]').filter({ hasText: 'Yearly School Calendar' }).click();
+    await page.locator('.kcc-cal-period-strip').waitFor({ state: 'visible', timeout: 8000 });
+    await page.getByRole('button', { name: 'Edit Period' }).click();
+    const periodDialog = page.locator('[role="dialog"]').last();
+    await periodDialog.getByText('Edit Academic Period', { exact: false }).waitFor({ state: 'visible', timeout: 6000 });
+    await periodDialog.getByLabel('Starting Date').fill('2026-02-01');
+    await periodDialog.getByLabel('End Date').fill('2026-12-22');
+    await periodDialog.getByRole('button', { name: 'Save Academic Period' }).click();
+
+    // If seeded attendance falls outside Feb 1..Dec 22, confirm deliberately
+    const confirmToggle = periodDialog.getByText('I understand — save this Academic Period anyway');
+    if (await confirmToggle.isVisible({ timeout: 2000 }).catch(() => false)) {
+      await confirmToggle.click();
+      await periodDialog.getByRole('button', { name: 'Save Academic Period' }).click();
+    }
+
+    await periodDialog.waitFor({ state: 'hidden', timeout: 8000 });
+    await page.locator('.kcc-cal-period-dates').getByText('Feb 1, 2026').waitFor({ state: 'visible', timeout: 6000 });
+    await page.locator('.kcc-cal-period-dates').getByText('Dec 22, 2026').waitFor({ state: 'visible', timeout: 6000 });
+    assert.ok((await page.locator('.kcc-day--outside-period').count()) >= 30, 'Yearly calendar should mark Jan & late Dec as outside period');
+
+    // Verify persistence across page reload
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('.nav-item').filter({ hasText: 'School Settings' }).click();
+    await page.locator('[role="tab"]').filter({ hasText: 'Yearly School Calendar' }).click();
+    await page.locator('.kcc-cal-period-dates').getByText('Feb 1, 2026').waitFor({ state: 'visible', timeout: 8000 });
+
+    // Also configure next year (2027) from the calendar year switcher
+    await page.getByRole('button', { name: 'Next year' }).click();
+    await page.getByRole('button', { name: 'Set Period' }).waitFor({ state: 'visible', timeout: 6000 });
+    await page.getByRole('button', { name: 'Set Period' }).click();
+    const nextYearDialog = page.locator('[role="dialog"]').last();
+    await nextYearDialog.getByLabel('Starting Date').fill('2027-01-05');
+    await nextYearDialog.getByLabel('End Date').fill('2027-12-10');
+    await nextYearDialog.getByRole('button', { name: 'Save Academic Period' }).click();
+    await nextYearDialog.waitFor({ state: 'hidden', timeout: 8000 });
+    await page.locator('.kcc-cal-period-dates').getByText('Jan 5, 2027').waitFor({ state: 'visible', timeout: 6000 });
   });
 
   it('2. Teacher updates Staff Metadata, Meta Dates, Login Email, and Password via Sidebar & Profile Page', async () => {
@@ -391,7 +431,7 @@ describe('Full-System Playwright E2E Suite (Calendar, Staff Profile, Security & 
     assert.ok(profilePageText.includes('nimali.updated@skoolsys.edu'));
     assert.ok(profilePageText.includes('Full Name'));
     assert.ok(profilePageText.includes('Staff ID'));
-    assert.ok(profilePageText.includes('Login Details'));
+    assert.ok(profilePageText.includes('Linked Login Accounts'));
     assert.ok(profilePageText.includes('Past Activity'));
     await page.locator('button:has-text("Back to Staff Directory")').click();
     await page.waitForSelector('table', { timeout: 6000 });

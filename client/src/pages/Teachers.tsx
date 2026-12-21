@@ -11,10 +11,6 @@ import {
   RefreshCw,
   UserCheck,
   Eye,
-  KeyRound,
-  Copy,
-  Check,
-  AlertTriangle,
   Phone,
   BookOpen,
   History,
@@ -23,11 +19,9 @@ import {
 import {
   Modal,
   TextInput,
-  PasswordInput,
   Textarea,
   Select,
   MultiSelect,
-  Alert,
   Paper,
   Button,
   Stack,
@@ -36,13 +30,13 @@ import {
   ActionIcon,
   Tooltip,
   Divider,
-  SimpleGrid
+  SimpleGrid,
+  Badge
 } from '@mantine/core';
-import { useForm, isNotEmpty, isEmail } from '@mantine/form';
+import { useForm, isNotEmpty } from '@mantine/form';
 import { api } from '../api/client';
 import { isUserAdmin, isUserSuperAdmin, getRoleDisplayLabel, cleanStaffDisplayName } from '../utils/authUtils';
 import { useToast } from '../ui/useToast';
-import { ConfirmModal } from '../ui/mantine';
 import './teachers.css';
 
 interface StaffProps {
@@ -99,7 +93,7 @@ function formatActivitySummary(evt: any): string {
   return 'Account activity';
 }
 
-export const Teachers: React.FC<StaffProps> = ({ user }) => {
+export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
   const { showSuccess, showError } = useToast();
   const isAdmin = isUserAdmin(user);
   const isSuperAdmin = isUserSuperAdmin(user);
@@ -132,17 +126,7 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
   const [editClassIds, setEditClassIds] = useState<string[]>([]);
   const [editSectionIds, setEditSectionIds] = useState<string[]>([]);
 
-  // One-Time Temp Password Modal
-  const [tempPasswordModal, setTempPasswordModal] = useState<{
-    fullName: string;
-    email: string;
-    temporaryPassword: string;
-  } | null>(null);
-  const [copiedTempPass, setCopiedTempPass] = useState(false);
-  const [resetTargetStaff, setResetTargetStaff] = useState<any | null>(null);
-  const [resetLoading, setResetLoading] = useState(false);
-
-  // Form states powered by @mantine/form
+  // Form states powered by @mantine/form (Staff roster only — no credentials)
   const addStaffForm = useForm({
     mode: 'uncontrolled',
     initialValues: {
@@ -151,13 +135,12 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
       email: '',
       phone_number: '',
       description: '',
-      role: 'teacher',
-      password: ''
+      role: 'teacher'
     },
     validate: {
       full_name: isNotEmpty('Full name is required'),
       staff_id: isNotEmpty('Staff ID is required'),
-      email: isEmail('Valid email address is required')
+      email: (val) => (val.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val.trim()) ? 'Valid email address is required' : null)
     }
   });
 
@@ -175,7 +158,7 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
     validate: {
       full_name: isNotEmpty('Full name is required'),
       staff_id: isNotEmpty('Staff ID is required'),
-      email: isEmail('Valid email address is required')
+      email: (val) => (val.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val.trim()) ? 'Valid email address is required' : null)
     }
   });
 
@@ -265,37 +248,26 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
     return { active, adminCount, sectionHeadCount, teachingCount };
   }, [staffList]);
 
-  // Handle Add Staff Member
+  // Handle Add Staff Member (creates staff roster record only — no login account)
   const handleAddStaff = addStaffForm.onSubmit(async (values) => {
     try {
       const payload: any = {
         full_name: values.full_name.trim(),
         staff_id: values.staff_id.trim().toUpperCase(),
-        email: values.email.trim().toLowerCase(),
+        contact_email: values.email.trim().toLowerCase() || undefined,
         phone_number: values.phone_number.trim() || undefined,
         description: values.description.trim() || undefined,
         role: values.role,
-        password: values.password || undefined,
         classIds: values.role === 'teacher' ? addClassIds.map(Number) : undefined,
         sectionIds: values.role === 'section_head' ? addSectionIds.map(Number) : undefined
       };
-      const res = await api.createStaff(payload);
+      await api.createStaff(payload);
       setShowAddModal(false);
       addStaffForm.reset();
       setAddClassIds([]);
       setAddSectionIds([]);
       await loadStaffData();
-
-      if (res.temporaryPassword) {
-        setCopiedTempPass(false);
-        setTempPasswordModal({
-          fullName: payload.full_name,
-          email: payload.email,
-          temporaryPassword: res.temporaryPassword
-        });
-      } else {
-        showSuccess(`Staff member "${payload.full_name}" added to directory.`);
-      }
+      showSuccess(`Staff member "${payload.full_name}" added to roster. Link Google logins in User Management.`);
     } catch (err: any) {
       showError(err.message || 'Failed to create staff record.');
     }
@@ -360,7 +332,7 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
       const payload: any = {
         full_name: values.full_name.trim(),
         staff_id: values.staff_id.trim().toUpperCase(),
-        email: values.email.trim().toLowerCase(),
+        contact_email: values.email.trim().toLowerCase() || null,
         phone_number: values.phone_number.trim() || null,
         description: values.description.trim() || null,
         role: values.role,
@@ -392,44 +364,9 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
     }
   });
 
-  // Trigger One-Time Temp Password Reset
-  const handleResetStaffPassword = (staff: any) => {
-    setResetTargetStaff(staff);
-  };
-
-  const confirmResetStaffPassword = async () => {
-    if (!resetTargetStaff) return;
-    const displayName = cleanStaffDisplayName(resetTargetStaff.full_name);
-    try {
-      setResetLoading(true);
-      const res = await api.resetStaffPassword(resetTargetStaff.id);
-      setCopiedTempPass(false);
-      setTempPasswordModal({
-        fullName: displayName,
-        email: resetTargetStaff.email,
-        temporaryPassword: res.temporaryPassword
-      });
-      const targetId = Number(resetTargetStaff.id);
-      setResetTargetStaff(null);
-      if (viewingStaffId !== null && Number(viewingStaffId) === targetId) {
-        await fetchStaffDetail(targetId);
-      }
-    } catch (err: any) {
-      showError(err.message || 'Failed to issue temporary password.');
-    } finally {
-      setResetLoading(false);
-    }
-  };
-
-  const handleCopyTempPassword = async () => {
-    if (!tempPasswordModal) return;
-    try {
-      await navigator.clipboard.writeText(tempPasswordModal.temporaryPassword);
-      setCopiedTempPass(true);
-      showSuccess('Temporary password copied to clipboard.');
-    } catch {
-      showError('Copy failed — please select and copy manually.');
-    }
+  const openUserManagementForStaff = (staffId: number) => {
+    sessionStorage.setItem('skoolsys_user_mgmt_staff_id', String(staffId));
+    onNavigate?.('user-management');
   };
 
   // Handle CSV File Selection
@@ -516,14 +453,16 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
 
             {canEditTargetStaff(viewedStaff) && (
               <Group gap="xs" wrap="wrap">
-                <Button
-                  variant="default"
-                  size="sm"
-                  leftSection={<KeyRound size={15} />}
-                  onClick={() => handleResetStaffPassword(viewedStaff)}
-                >
-                  Issue Temporary Password
-                </Button>
+                {onNavigate && (
+                  <Button
+                    variant="default"
+                    size="sm"
+                    leftSection={<UserCheck size={15} />}
+                    onClick={() => openUserManagementForStaff(viewedStaff.id)}
+                  >
+                    Manage Linked Logins ({viewedStaff.linked_accounts_count || 0})
+                  </Button>
+                )}
                 <Button
                   color="blue"
                   size="sm"
@@ -708,33 +647,47 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
             </div>
           </Paper>
 
-          {/* Login Details & Security Status Card */}
+          {/* Linked Login Accounts Card */}
           <Paper withBorder p="xl" radius="lg" shadow="xs">
-            <Text size="sm" fw={700} mb="md">
-              Login Details
-            </Text>
+            <Group justify="space-between" align="center" mb="md">
+              <Text size="sm" fw={700}>
+                Linked Login Accounts ({viewedStaff.linked_accounts_count || 0})
+              </Text>
+              {isAdmin && onNavigate && (
+                <Button
+                  size="xs"
+                  variant="light"
+                  onClick={() => openUserManagementForStaff(viewedStaff.id)}
+                >
+                  Manage in User Management
+                </Button>
+              )}
+            </Group>
+            {(viewedStaff.linked_accounts || []).length > 0 ? (
+              <Stack gap="xs" mb="md">
+                {viewedStaff.linked_accounts.map((acc: any) => (
+                  <Group key={acc.link_id} justify="space-between">
+                    <Group gap="xs">
+                      <Badge size="xs" variant="outline">{acc.provider === 'google' ? 'Google' : 'Legacy'}</Badge>
+                      <Text size="sm">{acc.email_snapshot || acc.display_name || `Account #${acc.account_id}`}</Text>
+                    </Group>
+                    <Text size="xs" c="dimmed">
+                      Last sign-in: {formatStaffDateTime(acc.last_login_at, 'Never')}
+                    </Text>
+                  </Group>
+                ))}
+              </Stack>
+            ) : (
+              <Text size="sm" c="dimmed" mb="md">
+                No Google login accounts are linked yet. Link one from User Management after the staff member signs in.
+              </Text>
+            )}
             <SimpleGrid cols={{ base: 1, sm: 2, md: 3 }} spacing="lg">
               <div>
                 <Text size="xs" c="dimmed" fw={600} mb={4}>
-                  Login Username
+                  Contact Email
                 </Text>
-                <code style={{
-                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-                  fontSize: '0.8rem',
-                  fontWeight: 600,
-                  background: 'var(--bg-subtle, #f1f5f9)',
-                  border: '1px solid var(--border-color)',
-                  padding: '0.18rem 0.5rem',
-                  borderRadius: 5
-                }}>
-                  {viewedStaff.username || '—'}
-                </code>
-              </div>
-              <div>
-                <Text size="xs" c="dimmed" fw={600} mb={4}>
-                  Login Email Address
-                </Text>
-                <Text size="sm">{viewedStaff.email}</Text>
+                <Text size="sm">{viewedStaff.email || '—'}</Text>
               </div>
               <div>
                 <Text size="xs" c="dimmed" fw={600} mb={4}>
@@ -746,27 +699,10 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
               </div>
               <div>
                 <Text size="xs" c="dimmed" fw={600} mb={4}>
-                  Password Updated
-                </Text>
-                <Text size="sm">
-                  {formatStaffDateTime(viewedStaff.password_changed_at, 'Initial setup')}
-                </Text>
-              </div>
-              <div>
-                <Text size="xs" c="dimmed" fw={600} mb={4}>
-                  Email Updated
-                </Text>
-                <Text size="sm">
-                  {formatStaffDateTime(viewedStaff.email_updated_at, 'Unchanged')}
-                </Text>
-              </div>
-              <div>
-                <Text size="xs" c="dimmed" fw={600} mb={4}>
-                  Account Created &amp; Password State
+                  Staff Record Created
                 </Text>
                 <Text size="sm">
                   {formatStaffDateTime(viewedStaff.created_at, '—')}
-                  {viewedStaff.must_change_password ? ' · Temp password active' : ''}
                 </Text>
               </div>
             </SimpleGrid>
@@ -969,8 +905,8 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
         </div>
 
         <Select
-          size="xs"
-          w={190}
+          className="teachers-filter-select"
+          size="sm"
           value={sectionFilter}
           onChange={(val) => setSectionFilter(val || 'all')}
           data={[
@@ -981,8 +917,8 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
         />
 
         <Select
-          size="xs"
-          w={150}
+          className="teachers-filter-select"
+          size="sm"
           value={statusFilter}
           onChange={(val) => setStatusFilter(val || 'all')}
           data={[
@@ -1043,7 +979,8 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
             </p>
           </div>
         ) : (
-          <div className="table-responsive">
+          <>
+          <div className="teachers-desktop-table table-responsive">
             <table className="teachers-table">
               <thead>
                 <tr>
@@ -1051,6 +988,7 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
                   <th>Staff ID & Contact</th>
                   <th>Role</th>
                   <th>Assigned Access</th>
+                  <th>Linked Accounts</th>
                   <th>Status</th>
                   <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
@@ -1197,6 +1135,27 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
                       </td>
 
                       <td>
+                        <Group gap={6} wrap="nowrap">
+                          <Badge
+                            size="sm"
+                            variant="light"
+                            color={(staff.linked_accounts_count || 0) > 0 ? 'blue' : 'gray'}
+                          >
+                            {staff.linked_accounts_count || 0} linked
+                          </Badge>
+                          {isAdmin && onNavigate && (
+                            <Button
+                              size="compact-xs"
+                              variant="subtle"
+                              onClick={() => openUserManagementForStaff(staff.id)}
+                            >
+                              Manage
+                            </Button>
+                          )}
+                        </Group>
+                      </td>
+
+                      <td>
                         <span className={`status-badge ${!isSuspended ? 'active' : 'inactive'}`}>
                           <span
                             style={{
@@ -1206,7 +1165,7 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
                               background: !isSuspended ? '#10b981' : '#ef4444'
                             }}
                           />
-                          {!isSuspended ? 'Verified' : 'Suspended'}
+                          {!isSuspended ? 'Active' : 'Suspended'}
                         </span>
                       </td>
 
@@ -1218,28 +1177,16 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
                             </ActionIcon>
                           </Tooltip>
                           {isAdmin && (
-                            <>
-                              <Tooltip label={canManage ? 'Edit Staff Info & Assignments' : 'Super Admin required to modify another Admin'}>
-                                <ActionIcon
-                                  variant="subtle"
-                                  color="blue"
-                                  disabled={!canManage}
-                                  onClick={() => openEditModal(staff)}
-                                >
-                                  <Edit2 size={15} />
-                                </ActionIcon>
-                              </Tooltip>
-                              <Tooltip label={canManage ? 'Issue One-Time Temporary Password' : 'Super Admin required'}>
-                                <ActionIcon
-                                  variant="subtle"
-                                  color="amber"
-                                  disabled={!canManage}
-                                  onClick={() => handleResetStaffPassword(staff)}
-                                >
-                                  <KeyRound size={15} />
-                                </ActionIcon>
-                              </Tooltip>
-                            </>
+                            <Tooltip label={canManage ? 'Edit Staff Info & Assignments' : 'Super Admin required to modify another Admin'}>
+                              <ActionIcon
+                                variant="subtle"
+                                color="blue"
+                                disabled={!canManage}
+                                onClick={() => openEditModal(staff)}
+                              >
+                                <Edit2 size={15} />
+                              </ActionIcon>
+                            </Tooltip>
                           )}
                         </Group>
                       </td>
@@ -1249,6 +1196,136 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
               </tbody>
             </table>
           </div>
+
+          {/* Mobile Card View (< 768px) */}
+          <div className="teachers-mobile-cards">
+            {filteredStaff.map((staff) => {
+              const isSuspended = staff.account_status === 'suspended' || !staff.is_active;
+              const canManage = canEditTargetStaff(staff);
+              const displayName = cleanStaffDisplayName(staff.full_name);
+              const assignedSections = staff.assigned_sections || [];
+              const assignedClasses = staff.assigned_classes || [];
+              const assignedSubjects = staff.assigned_subjects || [];
+
+              return (
+                <article key={`m-staff-${staff.id}`} className="teachers-mobile-card">
+                  <div className="teachers-mobile-card-top">
+                    <div className="teacher-name-box">
+                      <span className="teacher-full-name">{displayName}</span>
+                      <span className="teacher-username-tag">
+                        <code>{staff.staff_id || (staff.username || '').toUpperCase()}</code>
+                        {staff.email ? ` · ${staff.email}` : ''}
+                      </span>
+                    </div>
+                    <span className={`status-badge ${!isSuspended ? 'active' : 'inactive'}`}>
+                      <span
+                        style={{
+                          width: 6,
+                          height: 6,
+                          borderRadius: '50%',
+                          background: !isSuspended ? '#10b981' : '#ef4444'
+                        }}
+                      />
+                      {!isSuspended ? 'Active' : 'Suspended'}
+                    </span>
+                  </div>
+
+                  <div className="teachers-mobile-badges-row">
+                    {staff.role === 'admin' ? (
+                      <span className="role-badge admin">
+                        <Shield size={12} aria-hidden="true" />
+                        Admin
+                      </span>
+                    ) : staff.role === 'section_head' ? (
+                      <span className="role-badge section_head">
+                        <Layers size={12} aria-hidden="true" />
+                        Sectional Head
+                      </span>
+                    ) : (
+                      <span className="role-badge class_teacher">
+                        <School size={12} aria-hidden="true" />
+                        Teacher
+                      </span>
+                    )}
+
+                    <Badge
+                      size="sm"
+                      variant="light"
+                      color={(staff.linked_accounts_count || 0) > 0 ? 'blue' : 'gray'}
+                    >
+                      {staff.linked_accounts_count || 0} linked
+                    </Badge>
+                  </div>
+
+                  {(assignedSections.length > 0 || assignedClasses.length > 0 || assignedSubjects.length > 0) && (
+                    <div className="teachers-access-cell">
+                      {assignedSections.length > 0 && (
+                        <div className="teachers-access-row">
+                          {assignedSections.map((sec: any) => (
+                            <span key={`m-sec-${sec.id}`} className="access-chip section">
+                              {sec.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {assignedClasses.length > 0 && (
+                        <div className="teachers-access-row">
+                          {assignedClasses.map((cls: any) => (
+                            <span key={`m-cls-${cls.id}`} className="access-chip class">
+                              {cls.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {assignedSubjects.length > 0 && (
+                        <span className="access-chip subject" style={{ width: 'fit-content' }}>
+                          <BookOpen size={11} aria-hidden="true" />
+                          {assignedSubjects.length} Subject{assignedSubjects.length === 1 ? '' : 's'}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="teachers-mobile-card-footer">
+                    {staff.phone_number ? (
+                      <a href={`tel:${staff.phone_number}`} className="teachers-mobile-phone-btn">
+                        <Phone size={14} />
+                        <span>{staff.phone_number}</span>
+                      </a>
+                    ) : (
+                      <span className="teacher-username-tag">No phone on file</span>
+                    )}
+
+                    <div className="teachers-mobile-actions">
+                      <Button
+                        variant="default"
+                        size="xs"
+                        style={{ minHeight: 38 }}
+                        leftSection={<Eye size={14} />}
+                        onClick={() => openViewPage(staff)}
+                      >
+                        Profile
+                      </Button>
+                      {isAdmin && (
+                        <Button
+                          variant="light"
+                          color="blue"
+                          size="xs"
+                          style={{ minHeight: 38 }}
+                          disabled={!canManage}
+                          leftSection={<Edit2 size={14} />}
+                          onClick={() => openEditModal(staff)}
+                        >
+                          Edit
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+          </>
         )}
       </div>
         </>
@@ -1289,10 +1366,9 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
 
             <Group grow>
               <TextInput
-                label="Login Email Address"
-                required
+                label="School Contact Email (Optional)"
                 type="email"
-                placeholder="e.g. rifas@kcc.lk"
+                placeholder="e.g. rifas@kcc.lk (independent of Google login)"
                 key={addStaffForm.key('email')}
                 {...addStaffForm.getInputProps('email')}
               />
@@ -1352,19 +1428,12 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
               {...addStaffForm.getInputProps('description')}
             />
 
-            <PasswordInput
-              label="Initial Password (Leave blank to generate one-time temporary password)"
-              placeholder="Leave blank to auto-generate secure temporary password"
-              key={addStaffForm.key('password')}
-              {...addStaffForm.getInputProps('password')}
-            />
-
             <Group justify="flex-end" gap="sm" mt="md">
               <Button variant="default" onClick={() => setShowAddModal(false)}>
                 Cancel
               </Button>
               <Button type="submit" color="refinedBlue" loading={addStaffForm.submitting}>
-                Save Verified Staff
+                Save Staff Member
               </Button>
             </Group>
           </Stack>
@@ -1404,8 +1473,7 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
 
             <Group grow>
               <TextInput
-                label="Login Email Address"
-                required
+                label="School Contact Email (Optional)"
                 type="email"
                 key={editStaffForm.key('email')}
                 {...editStaffForm.getInputProps('email')}
@@ -1497,72 +1565,16 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
               {...editStaffForm.getInputProps('description')}
             />
 
-            <Group justify="space-between" mt="md">
-              <Button
-                type="button"
-                variant="light"
-                color="amber"
-                leftSection={<KeyRound size={14} />}
-                onClick={() => selectedStaff && handleResetStaffPassword(selectedStaff)}
-              >
-                Reset Temp Password
+            <Group justify="flex-end" gap="sm" mt="md">
+              <Button variant="default" onClick={() => setShowEditModal(false)}>
+                Cancel
               </Button>
-              <Group gap="sm">
-                <Button variant="default" onClick={() => setShowEditModal(false)}>
-                  Cancel
-                </Button>
-                <Button type="submit" color="refinedBlue" loading={editStaffForm.submitting}>
-                  Save Changes
-                </Button>
-              </Group>
+              <Button type="submit" color="refinedBlue" loading={editStaffForm.submitting}>
+                Save Changes
+              </Button>
             </Group>
           </Stack>
         </form>
-      </Modal>
-
-      {/* MODAL 4: ONE-TIME TEMPORARY PASSWORD */}
-      <Modal
-        opened={Boolean(tempPasswordModal)}
-        onClose={() => setTempPasswordModal(null)}
-        title={
-          <Group gap="xs">
-            <KeyRound size={18} color="#1e40af" />
-            <Text fw={700}>One-Time Temporary Password</Text>
-          </Group>
-        }
-        size="md"
-        centered
-      >
-        {tempPasswordModal && (
-          <Stack gap="md">
-            <Alert icon={<AlertTriangle size={16} />} color="amber" variant="light">
-              <Text size="xs">
-                This temporary credential is displayed <strong>only once</strong> and is not stored in plaintext. Share it securely with <strong>{tempPasswordModal.fullName}</strong> ({tempPasswordModal.email}). They will be forced to set a new password upon next sign-in.
-              </Text>
-            </Alert>
-            <Paper withBorder p="md" radius="md" bg="var(--mantine-color-gray-0)">
-              <Group justify="space-between" align="center">
-                <code style={{ fontSize: '1.15rem', fontWeight: 700, letterSpacing: '0.06em' }}>
-                  {tempPasswordModal.temporaryPassword}
-                </code>
-                <Button
-                  size="xs"
-                  variant={copiedTempPass ? 'filled' : 'light'}
-                  color={copiedTempPass ? 'statusGreen' : 'refinedBlue'}
-                  leftSection={copiedTempPass ? <Check size={14} /> : <Copy size={14} />}
-                  onClick={handleCopyTempPassword}
-                >
-                  {copiedTempPass ? 'Copied' : 'Copy'}
-                </Button>
-              </Group>
-            </Paper>
-            <Group justify="flex-end">
-              <Button onClick={() => setTempPasswordModal(null)} color="refinedBlue">
-                Done
-              </Button>
-            </Group>
-          </Stack>
-        )}
       </Modal>
 
       {/* MODAL 5: BULK CSV IMPORT */}
@@ -1586,7 +1598,7 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                 <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-                  Upload a CSV file containing staff metadata. Imported staff enter Pending Verification for access assignment.
+                  Upload a CSV file containing staff metadata. Imported staff join the roster without login accounts until linked in User Management.
                 </p>
                 <a
                   href="/api/admin/staff/template"
@@ -1696,21 +1708,6 @@ export const Teachers: React.FC<StaffProps> = ({ user }) => {
         </div>
       )}
 
-      <ConfirmModal
-        opened={Boolean(resetTargetStaff)}
-        onClose={() => setResetTargetStaff(null)}
-        onConfirm={confirmResetStaffPassword}
-        title="Generate Temporary Password"
-        message={
-          resetTargetStaff
-            ? `Generate a one-time temporary password for "${cleanStaffDisplayName(resetTargetStaff.full_name)}" (${resetTargetStaff.email})? Their active sessions will be invalidated immediately and they must change it on next login.`
-            : ''
-        }
-        confirmLabel="Generate Password"
-        confirmColor="statusAmber"
-        loading={resetLoading}
-        icon={<KeyRound size={18} color="#d97706" />}
-      />
     </div>
   );
 };

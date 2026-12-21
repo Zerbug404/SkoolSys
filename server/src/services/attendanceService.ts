@@ -59,7 +59,7 @@ export function computeServerRosterFingerprint(
  */
 export function processAttendanceSubmission(
   db: DatabaseSync,
-  user: { id: number; username: string; role: string },
+  user: { id: number; username?: string; role?: string; accountId?: number; linkId?: number },
   payload: ValidatedAttendancePayload,
   ipAddress: string = '127.0.0.1'
 ): AttendanceSubmissionSuccess {
@@ -69,22 +69,53 @@ export function processAttendanceSubmission(
   db.exec('BEGIN IMMEDIATE;');
 
   try {
-    // 1. Inside-transaction authentication & active account revalidation
-    const liveUser = db.prepare(
-      'SELECT id, username, role, is_active, account_status FROM users WHERE id = ?'
-    ).get(user.id) as { id: number; username: string; role: string; is_active: number; account_status: string } | undefined;
+    // 1. Inside-transaction authentication & active staff/account/link revalidation
+    const liveStaff = db.prepare(
+      'SELECT id, full_name, role, is_active, is_quarantined FROM staff WHERE id = ?'
+    ).get(user.id) as { id: number; full_name: string; role: string; is_active: number; is_quarantined?: number } | undefined;
 
-    if (!liveUser || liveUser.is_active !== 1 || liveUser.account_status !== 'verified') {
+    if (!liveStaff || liveStaff.is_active !== 1 || Number(liveStaff.is_quarantined || 0) === 1) {
       throw new AttendanceServiceError(
         createProblemDetails(
           401,
           'ACCOUNT_DEACTIVATED',
           'Account Deactivated',
-          'Your account has been deactivated or revoked. Attendance submission rejected.',
+          'Your staff access has been deactivated or revoked. Attendance submission rejected.',
           '/api/attendance/session'
         )
       );
     }
+
+    if (user.accountId) {
+      const liveAccount = db.prepare(
+        'SELECT id, status FROM user_accounts WHERE id = ?'
+      ).get(user.accountId) as { id: number; status: string } | undefined;
+      const liveLink = user.linkId
+        ? (db.prepare(
+            'SELECT id FROM staff_account_links WHERE id = ? AND account_id = ? AND staff_id = ? AND ended_at IS NULL'
+          ).get(user.linkId, user.accountId, liveStaff.id) as { id: number } | undefined)
+        : (db.prepare(
+            'SELECT id FROM staff_account_links WHERE account_id = ? AND staff_id = ? AND ended_at IS NULL'
+          ).get(user.accountId, liveStaff.id) as { id: number } | undefined);
+
+      if (!liveAccount || liveAccount.status !== 'active' || !liveLink) {
+        throw new AttendanceServiceError(
+          createProblemDetails(
+            401,
+            'ACCOUNT_REVOKED',
+            'Account Link Revoked',
+            'This login account is no longer actively linked. Attendance submission rejected.',
+            '/api/attendance/session'
+          )
+        );
+      }
+    }
+
+    const liveUser = {
+      id: liveStaff.id,
+      username: user.username || liveStaff.full_name,
+      role: liveStaff.role
+    };
 
     // 2. Class existence and academic-year resolution
     const classRow = db.prepare(
@@ -340,10 +371,11 @@ export function processAttendanceSubmission(
           status = ?,
           notes = ?,
           taken_by_user_id = ?,
+          taken_by_account_id = ?,
           revision = ?,
           updated_at = datetime('now')
         WHERE id = ?
-      `).run(payload.mode, payload.notes || null, liveUser.id, nextRevision, sessionId);
+      `).run(payload.mode, payload.notes || null, liveUser.id, user.accountId ?? null, nextRevision, sessionId);
     } else {
       // First write must specify baseRevision = 0
       if (payload.baseRevision !== 0) {
@@ -360,8 +392,8 @@ export function processAttendanceSubmission(
 
       nextRevision = 1;
       const insertSessionStmt = db.prepare(`
-        INSERT INTO attendance_sessions (uuid, class_id, date, academic_year_id, taken_by_user_id, status, notes, revision)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+        INSERT INTO attendance_sessions (uuid, class_id, date, academic_year_id, taken_by_user_id, taken_by_account_id, status, notes, revision)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
       `);
       const sRes = insertSessionStmt.run(
         payload.clientMutationId,
@@ -369,6 +401,7 @@ export function processAttendanceSubmission(
         payload.date,
         academicYearId,
         liveUser.id,
+        user.accountId ?? null,
         payload.mode,
         payload.notes || null
       );
@@ -417,12 +450,12 @@ export function processAttendanceSubmission(
       upsertStmt.run(sessionId, rec.student_id, rec.status, rec.remarks || null);
     }
 
-    // 12. Insert Idempotency Receipt
+    // 12. Insert Idempotency Receipt (preserving staff ID deduplication + recording acting account)
     db.prepare(`
       INSERT INTO attendance_sync_receipts (
-        client_mutation_id, user_id, class_id, date, payload_hash, resulting_revision, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 'applied', datetime('now'))
-    `).run(payload.clientMutationId, liveUser.id, payload.classId, payload.date, payloadHash, nextRevision);
+        client_mutation_id, user_id, actor_account_id, class_id, date, payload_hash, resulting_revision, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'applied', datetime('now'))
+    `).run(payload.clientMutationId, liveUser.id, user.accountId ?? null, payload.classId, payload.date, payloadHash, nextRevision);
 
     // 13. In-Transaction Fail-Closed Audit Log
     logAuditTx(
@@ -440,7 +473,12 @@ export function processAttendanceSubmission(
         recordsCount: payload.records.length,
         mutationId: payload.clientMutationId
       },
-      ipAddress
+      ipAddress,
+      {
+        actingAccountId: user.accountId ?? null,
+        actingStaffId: liveUser.id,
+        linkId: user.linkId ?? null
+      }
     );
 
     // Commit transaction atomically
@@ -475,7 +513,7 @@ export function processAttendanceSubmission(
  */
 export function processSyncBatch(
   db: DatabaseSync,
-  user: { id: number; username: string; role: string },
+  user: { id: number; username?: string; role?: string; accountId?: number; linkId?: number },
   batch: any[],
   ipAddress: string = '127.0.0.1'
 ) {
@@ -591,7 +629,7 @@ export function getAttendanceSessionWithRoster(
     SELECT s.*, u.full_name as taken_by_name, c.name as class_name, c.grade
     FROM attendance_sessions s
     JOIN classes c ON s.class_id = c.id
-    LEFT JOIN users u ON s.taken_by_user_id = u.id
+    LEFT JOIN staff u ON s.taken_by_user_id = u.id
     WHERE s.class_id = ? AND s.date = ?
   `).get(classId, dateStr) as any;
 

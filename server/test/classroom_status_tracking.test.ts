@@ -2,7 +2,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import bcrypt from 'bcryptjs';
-import { setupIsolatedTestDb, teardownIsolatedTestDb, TestFixtureData } from './helpers/testDb.js';
+import { setupIsolatedTestDb, teardownIsolatedTestDb, createTestStaffLogin, TestFixtureData } from './helpers/testDb.js';
 import { startTestServer, TestServerInstance } from './helpers/testServer.js';
 import { db, closeDatabase } from '../src/db/database.js';
 import { runMigration008, TARGET_SCHEMA_VERSION } from '../src/db/migrations/008_classroom_status_tracking.js';
@@ -44,14 +44,30 @@ describe('Phase 2: Live Classroom Status Tracking & 9-Period Timetable Tests', (
     const pass = 'TestPass123!';
     const passHash = bcrypt.hashSync(pass, salt);
 
-    const insertUser = db.prepare(`
-      INSERT INTO users (username, email, password_hash, full_name, role, is_active)
-      VALUES (?, ?, ?, ?, 'teacher', 1)
-    `);
-
-    const sh1Id = Number(insertUser.run('sh1_phase2', 'sh1@kcc.local', passHash, 'Section Head Junior').lastInsertRowid);
-    const sh2Id = Number(insertUser.run('sh2_phase2', 'sh2@kcc.local', passHash, 'Section Head Senior').lastInsertRowid);
-    const ctId = Number(insertUser.run('ct_phase2', 'ct@kcc.local', passHash, 'Regular Class Teacher Only').lastInsertRowid);
+    const sh1Id = createTestStaffLogin(db, {
+      username: 'sh1_phase2',
+      email: 'sh1@kcc.local',
+      passwordHash: passHash,
+      fullName: 'Section Head Junior',
+      role: 'teacher',
+      staffCode: 'SH1-P2'
+    }).staffId;
+    const sh2Id = createTestStaffLogin(db, {
+      username: 'sh2_phase2',
+      email: 'sh2@kcc.local',
+      passwordHash: passHash,
+      fullName: 'Section Head Senior',
+      role: 'teacher',
+      staffCode: 'SH2-P2'
+    }).staffId;
+    const ctId = createTestStaffLogin(db, {
+      username: 'ct_phase2',
+      email: 'ct@kcc.local',
+      passwordHash: passHash,
+      fullName: 'Regular Class Teacher Only',
+      role: 'teacher',
+      staffCode: 'CT-P2'
+    }).staffId;
 
     const login = async (username: string) => {
       const res = await server.request('/api/auth/login', {
@@ -550,8 +566,8 @@ describe('Phase 2: Live Classroom Status Tracking & 9-Period Timetable Tests', (
       const classCount = db.prepare('SELECT count(*) as c FROM classes').get() as any;
       assert.ok(classCount.c >= 3, 'Classes must be preserved');
 
-      const userCount = db.prepare('SELECT count(*) as c FROM users').get() as any;
-      assert.ok(userCount.c >= 4, 'Users must be preserved');
+      const userCount = db.prepare('SELECT count(*) as c FROM staff').get() as any;
+      assert.ok(userCount.c >= 4, 'Staff must be preserved');
     });
   });
 

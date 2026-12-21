@@ -177,14 +177,10 @@ describe('KCC SkoolSys 2.0 — Principal Demonstration Walkthrough Rehearsal (Br
     await page.goto(`${appBaseUrl}/#/login`);
     await page.waitForLoadState('networkidle');
 
-    const brandText = await page.textContent('.card');
+    const brandText = await page.textContent('.login-card');
     assert.ok(brandText?.includes('Kattankudy Central College'), 'Login must display Kattankudy Central College');
-    assert.ok(brandText?.includes('காத்தான்குடி மத்திய கல்லூரி'), 'Login must display Tamil school name');
-    assert.ok(brandText?.includes('14145'), 'Login must display School Census No. 14145');
-    const hasDemoPanel = (await page.locator('text=Testing & Demo Accounts').count()) > 0;
-    if (hasDemoPanel) {
-      assert.ok(brandText?.includes('Admin — Principal'), 'Demo panel must feature Admin — Principal Demo Account');
-    }
+    assert.ok(brandText?.includes('Sign in'), 'Login must display Sign in heading');
+    assert.ok(brandText?.includes('SkoolSys'), 'Login must display SkoolSys version footer');
   });
 
   it('Step 2: Authenticate with Principal Demo Account', async (t) => {
@@ -281,11 +277,11 @@ describe('KCC SkoolSys 2.0 — Principal Demonstration Walkthrough Rehearsal (Br
     if (!browser) return t.skip('Browser unavailable');
 
     const logoutBtn = page.locator('button[title="Sign Out"], button[aria-label="Sign Out"]').first();
-    const before = db.prepare("SELECT token_version FROM users WHERE username = 'admin'").get()!;
+    const before = db.prepare("SELECT ua.token_version FROM user_accounts ua JOIN legacy_credentials lc ON lc.account_id = ua.id WHERE lc.username = 'admin'").get()!;
     const posted = page.waitForResponse(response => response.url().endsWith('/api/auth/logout') && response.request().method() === 'POST');
     await logoutBtn.click();
     assert.strictEqual((await posted).status(), 200);
-    const after = db.prepare("SELECT token_version FROM users WHERE username = 'admin'").get()!;
+    const after = db.prepare("SELECT ua.token_version FROM user_accounts ua JOIN legacy_credentials lc ON lc.account_id = ua.id WHERE lc.username = 'admin'").get()!;
     assert.strictEqual(Number(after.token_version), Number(before.token_version) + 1);
 
     await page.getByPlaceholder('e.g. admin@skoolsys.edu').waitFor({ state: 'visible', timeout: 10000 });
@@ -300,7 +296,7 @@ describe('KCC SkoolSys 2.0 — Principal Demonstration Walkthrough Rehearsal (Br
     await page.goto(`${appBaseUrl}/#/login`);
     await page.waitForLoadState('networkidle');
 
-    const mobileLoginCard = page.locator('.card').first();
+    const mobileLoginCard = page.locator('.login-card').first();
     assert.ok((await mobileLoginCard.count()) > 0, 'Login card must render on mobile');
 
     // Reset viewport to desktop

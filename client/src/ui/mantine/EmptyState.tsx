@@ -21,8 +21,8 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
       withBorder={withBorder}
       p="xl"
       radius="md"
-      bg="slate.0"
       style={{
+        backgroundColor: 'var(--bg-subtle)',
         textAlign: 'center',
         display: 'flex',
         flexDirection: 'column',
@@ -33,11 +33,11 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
     >
       <Stack align="center" gap="sm" maw={440}>
         {icon && (
-          <Box c="slate.4" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <Box c="dimmed" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             {icon}
           </Box>
         )}
-        <Title order={4} fw={600} c="slate.8" size="h5">
+        <Title order={4} fw={600} c="var(--text-main)" size="h5">
           {title}
         </Title>
         {description && (

@@ -19,6 +19,9 @@ export interface TestServerOptions {
  * Uses native fetch for Zero-Dependency, high-speed API integration tests.
  */
 export async function startTestServer(options?: TestServerOptions): Promise<TestServerInstance> {
+  if (!process.env.NODE_ENV) {
+    process.env.NODE_ENV = 'test';
+  }
   if (options?.JWT_SECRET) {
     process.env.JWT_SECRET = options.JWT_SECRET;
   } else if (!process.env.JWT_SECRET) {

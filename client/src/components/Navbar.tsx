@@ -147,6 +147,14 @@ export const Navbar: React.FC<NavbarProps> = ({
     };
 
     fetchAcademicContext();
+    const handleYearUpdated = () => {
+      void fetchAcademicContext();
+    };
+    window.addEventListener('skoolsys:academic-year-updated', handleYearUpdated);
+    return () => {
+      isMounted = false;
+      window.removeEventListener('skoolsys:academic-year-updated', handleYearUpdated);
+    };
   }, []);
 
   // Determine truthful sync indicator state

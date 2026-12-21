@@ -11,17 +11,19 @@
   width: 100%;
   max-width: 440px;
   margin: 0 auto;
-  min-height: 100vh;
-  padding: 12px 14px 40px 14px;
+  min-height: calc(100vh - 130px);
+  min-height: calc(100dvh - 130px);
+  padding: 4px 8px 24px 8px;
   box-sizing: border-box;
-  background-color: #f8fafc;
+  background-color: transparent;
   font-family: inherit;
   gap: 12px;
 }
 
 @media (max-width: 767px) {
   .msa-container {
-    padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+    max-width: 100%;
+    padding: 0 0 12px 0;
   }
 }
 
@@ -692,6 +694,19 @@
   outline: 4px solid rgba(220, 38, 38, 0.45);
 }
 
+.msa-secondary-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.msa-secondary-btn {
+  min-height: 44px;
+  font-weight: 600;
+}
+
 .msa-instruction-text {
   margin: 0;
   font-size: 0.78rem;
@@ -709,6 +724,23 @@
   align-items: center;
   gap: 10px;
   width: 100%;
+}
+
+@media (max-width: 767px) {
+  .msa-bottom-controls {
+    position: sticky;
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    z-index: 20;
+    background: rgba(248, 250, 252, 0.94);
+    backdrop-filter: blur(8px);
+    padding: 8px 0 4px;
+    border-top: 1px solid rgba(226, 232, 240, 0.85);
+  }
+
+  [data-theme="dark"] .msa-bottom-controls {
+    background: rgba(15, 23, 42, 0.94);
+    border-top-color: #334155;
+  }
 }
 
 .msa-stepper-row {
@@ -829,7 +861,8 @@
   background: #ffffff;
   width: 100%;
   max-width: 440px;
-  max-height: 80vh;
+  max-height: 85dvh;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
   border-radius: 18px 18px 0 0;
   display: flex;
   flex-direction: column;
@@ -1293,10 +1326,10 @@
 .msa-custom-input {
   width: 100%;
   box-sizing: border-box;
-  padding: 9px 12px;
+  padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid #cbd5e1;
-  font-size: 0.86rem;
+  font-size: 1rem;
   outline: none;
   font-family: inherit;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
@@ -1312,4 +1345,183 @@
   grid-template-columns: 1fr 1.2fr;
   gap: 10px;
   margin-top: 16px;
+}
+
+/* ==========================================================================
+   Dark Theme Overrides
+   ========================================================================== */
+[data-theme="dark"] .msa-mobile-header,
+[data-theme="dark"] .msa-student-card,
+[data-theme="dark"] .msa-summary-card,
+[data-theme="dark"] .msa-drawer,
+[data-theme="dark"] .msa-drawer-item,
+[data-theme="dark"] .msa-modal-sheet,
+[data-theme="dark"] .msa-reason-chip {
+  background: var(--bg-surface);
+  border-color: var(--border-hover);
+  color: var(--text-main);
+}
+
+[data-theme="dark"] .msa-back-btn,
+[data-theme="dark"] .msa-tool-btn,
+[data-theme="dark"] .msa-date-pill-wrapper,
+[data-theme="dark"] .msa-current-status-banner,
+[data-theme="dark"] .msa-mini-action-btn,
+[data-theme="dark"] .msa-step-btn--prev,
+[data-theme="dark"] .msa-badge--not-recorded,
+[data-theme="dark"] .msa-drawer-status-pill.unmarked {
+  background: var(--bg-subtle);
+  border-color: var(--border-hover);
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] .msa-back-btn:hover,
+[data-theme="dark"] .msa-tool-btn:hover,
+[data-theme="dark"] .msa-mini-action-btn:hover,
+[data-theme="dark"] .msa-step-btn--prev:not(:disabled):hover,
+[data-theme="dark"] .msa-drawer-item:hover,
+[data-theme="dark"] .msa-reason-chip:hover,
+[data-theme="dark"] .msa-modal-close:hover {
+  background: #334155;
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .msa-tool-btn--roster,
+[data-theme="dark"] .msa-tool-btn--summary,
+[data-theme="dark"] .msa-roll-number,
+[data-theme="dark"] .msa-mini-action-btn--reason,
+[data-theme="dark"] .msa-step-btn--summary,
+[data-theme="dark"] .msa-step-btn--roster,
+[data-theme="dark"] .msa-drawer-item.current,
+[data-theme="dark"] .msa-summary-mode-badge,
+[data-theme="dark"] .msa-badge--progress {
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(59, 130, 246, 0.38);
+  color: #93c5fd;
+}
+
+[data-theme="dark"] .msa-tool-btn--roster:hover,
+[data-theme="dark"] .msa-tool-btn--summary:hover,
+[data-theme="dark"] .msa-mini-action-btn--reason:hover,
+[data-theme="dark"] .msa-step-btn--summary:hover,
+[data-theme="dark"] .msa-step-btn--roster:hover {
+  background: rgba(59, 130, 246, 0.26);
+}
+
+[data-theme="dark"] .msa-class-current-text,
+[data-theme="dark"] .msa-student-calling-name,
+[data-theme="dark"] .msa-drawer-name,
+[data-theme="dark"] .msa-summary-title,
+[data-theme="dark"] .msa-summary-section-title,
+[data-theme="dark"] .msa-absent-name,
+[data-theme="dark"] .msa-modal-title,
+[data-theme="dark"] .msa-formatted-date {
+  color: var(--text-main);
+}
+
+[data-theme="dark"] .msa-tracker-label,
+[data-theme="dark"] .msa-student-full-name,
+[data-theme="dark"] .msa-admission-number,
+[data-theme="dark"] .msa-progress-step,
+[data-theme="dark"] .msa-summary-subtitle,
+[data-theme="dark"] .msa-absent-admission,
+[data-theme="dark"] .msa-modal-subtitle,
+[data-theme="dark"] .msa-input-label,
+[data-theme="dark"] .msa-view-roster-link,
+[data-theme="dark"] .msa-calendar-icon,
+[data-theme="dark"] .msa-class-chevron {
+  color: var(--text-muted);
+}
+
+[data-theme="dark"] .msa-progress-marked,
+[data-theme="dark"] .msa-drawer-roll {
+  color: #60a5fa;
+}
+
+[data-theme="dark"] .msa-header-date-row,
+[data-theme="dark"] .msa-drawer-header,
+[data-theme="dark"] .msa-summary-header {
+  border-color: var(--border-hover);
+}
+
+[data-theme="dark"] .msa-progress-track {
+  background-color: #334155;
+}
+
+[data-theme="dark"] .msa-badge--completed,
+[data-theme="dark"] .msa-marked-pill--present,
+[data-theme="dark"] .msa-drawer-status-pill.present,
+[data-theme="dark"] .msa-metric-card--present {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.38);
+  color: #34d399;
+}
+
+[data-theme="dark"] .msa-metric-card--present .msa-metric-value {
+  color: #34d399;
+}
+
+[data-theme="dark"] .msa-badge--draft,
+[data-theme="dark"] .msa-badge--offline,
+[data-theme="dark"] .msa-metric-card--unrecorded {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.38);
+  color: #fbbf24;
+}
+
+[data-theme="dark"] .msa-metric-card--unrecorded .msa-metric-value {
+  color: #fbbf24;
+}
+
+[data-theme="dark"] .msa-marked-pill--absent,
+[data-theme="dark"] .msa-drawer-status-pill.absent,
+[data-theme="dark"] .msa-metric-card--absent,
+[data-theme="dark"] .msa-absent-item,
+[data-theme="dark"] .msa-reason-chip.selected {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.38);
+  color: #fca5a5;
+}
+
+[data-theme="dark"] .msa-metric-card--absent .msa-metric-value,
+[data-theme="dark"] .msa-mini-action-btn--clear {
+  color: #f87171;
+}
+
+[data-theme="dark"] .msa-mini-action-btn--clear {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.38);
+}
+
+[data-theme="dark"] .msa-status-reason-row,
+[data-theme="dark"] .msa-absent-reason-pill {
+  background: #0f172a;
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #fca5a5;
+}
+
+[data-theme="dark"] .msa-reason-label,
+[data-theme="dark"] .msa-reason-value {
+  color: #fca5a5;
+}
+
+[data-theme="dark"] .msa-absent-item:hover,
+[data-theme="dark"] .msa-status-reason-row:hover {
+  background: rgba(239, 68, 68, 0.24);
+}
+
+[data-theme="dark"] .msa-metric-card--rate {
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(59, 130, 246, 0.38);
+  color: #93c5fd;
+}
+
+[data-theme="dark"] .msa-metric-card--rate .msa-metric-value {
+  color: #60a5fa;
+}
+
+[data-theme="dark"] .msa-custom-input {
+  background: #0f172a;
+  border-color: var(--border-hover);
+  color: var(--text-main);
 }

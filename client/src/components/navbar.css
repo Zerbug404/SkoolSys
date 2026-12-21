@@ -156,6 +156,12 @@
   border-color: #99f6e4;
 }
 
+[data-theme='dark'] .sync-status-chip--syncing {
+  background-color: rgba(20, 184, 166, 0.16);
+  color: #2dd4bf;
+  border-color: rgba(20, 184, 166, 0.35);
+}
+
 /* Status: Pending Offline Mutations */
 .sync-status-chip--pending {
   background-color: var(--status-late-bg, #fffbeb);
@@ -237,15 +243,9 @@
   }
 }
 
-@media (max-width: 480px) {
-  .navbar-academic-badge {
-    display: none;
-  }
-}
-
 @media (max-width: 768px) {
   .top-navbar {
-    padding: 0 1rem;
+    padding: 0 0.85rem;
     height: 56px;
   }
 
@@ -253,17 +253,33 @@
   .navbar-date-badge,
   .sync-status-chip,
   .navbar-admin-pill {
-    height: 28px;
-    min-height: 28px;
-    font-size: 0.6875rem;
+    height: 30px;
+    min-height: 30px;
+    font-size: 0.7rem;
     padding: 0 0.65rem;
   }
 
   .navbar-theme-toggle,
   .mobile-menu-toggle {
-    width: 28px;
-    height: 28px;
-    min-width: 28px;
-    min-height: 28px;
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+  }
+}
+
+@media (max-width: 480px) {
+  .navbar-academic-badge {
+    display: none;
+  }
+
+  .top-navbar {
+    padding: 0 0.75rem;
+  }
+
+  .sync-status-chip {
+    max-width: calc(100vw - 110px);
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }

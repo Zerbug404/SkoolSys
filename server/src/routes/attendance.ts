@@ -245,7 +245,7 @@ router.get('/reports/daily', requireAuth, (req, res) => {
       COUNT(DISTINCT CASE WHEN ar.status = 'needs_review' THEN ar.student_id END) as needs_review_count
     FROM classes c
     LEFT JOIN sections sec ON c.section_id = sec.id
-    LEFT JOIN users u ON c.class_teacher_id = u.id
+    LEFT JOIN staff u ON c.class_teacher_id = u.id
     LEFT JOIN attendance_sessions sess ON sess.class_id = c.id AND sess.date = ?
     LEFT JOIN effective_daily_attendance ar ON ar.session_id = sess.id AND sess.status = 'submitted'
     WHERE (? IS NULL OR c.academic_year_id = ?)

@@ -412,9 +412,12 @@ describe('PR-004S: Client Offline Engine Simulation & Unit Verification Tests', 
     const keyDateA = buildRosterCacheKey(2, 1, 5, '2026-05-18');
     const keyDateB = buildRosterCacheKey(2, 1, 5, '2026-05-19');
     const keyOtherUser = buildRosterCacheKey(3, 1, 5, '2026-05-18');
+    const keyAccountA = buildRosterCacheKey(2, 1, 5, '2026-05-18', 10, 100);
+    const keyAccountB = buildRosterCacheKey(2, 1, 5, '2026-05-18', 20, 200);
 
-    assert.strictEqual(keyDateA, 'kcc:2:1:5:2026-05-18');
-    assert.strictEqual(keyDateB, 'kcc:2:1:5:2026-05-19');
+    assert.strictEqual(keyDateA, 'kcc:0:2:0:1:5:2026-05-18');
+    assert.strictEqual(keyDateB, 'kcc:0:2:0:1:5:2026-05-19');
+    assert.notStrictEqual(keyAccountA, keyAccountB, 'Keys for distinct linked accounts on same staff must differ');
     assert.notStrictEqual(keyDateA, keyDateB, 'Keys for different dates must be distinct to prevent cross-day pollution');
     assert.notStrictEqual(keyDateA, keyOtherUser, 'Keys for different users must be distinct to prevent PII leakage');
 

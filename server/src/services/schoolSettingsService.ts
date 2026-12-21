@@ -145,7 +145,7 @@ export function ensureSettingsSchemaAndDefaults(targetDb: DatabaseSync = db): vo
       supported_grades TEXT DEFAULT 'Grades 6–13',
       emblem_status TEXT DEFAULT 'verified',
       updated_at TEXT DEFAULT (datetime('now')),
-      updated_by_user_id INTEGER REFERENCES users(id)
+      updated_by_user_id INTEGER REFERENCES staff(id)
     );
 
     CREATE TABLE IF NOT EXISTS school_daily_period_schedules (

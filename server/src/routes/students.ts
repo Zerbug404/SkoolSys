@@ -94,7 +94,7 @@ router.get('/:id', requireAuth, (req, res) => {
     FROM students s
     LEFT JOIN enrollments e ON s.id = e.student_id AND e.status = 'enrolled' AND e.academic_year_id = ?
     LEFT JOIN classes c ON e.class_id = c.id AND e.academic_year_id = c.academic_year_id
-    LEFT JOIN users u ON c.class_teacher_id = u.id
+    LEFT JOIN staff u ON c.class_teacher_id = u.id
     LEFT JOIN academic_years ay ON e.academic_year_id = ay.id
     WHERE s.id = ?
   `).get(currentAcademicYear()?.id ?? null, studentId) as any;

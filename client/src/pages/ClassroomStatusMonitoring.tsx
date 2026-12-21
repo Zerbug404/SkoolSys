@@ -893,7 +893,7 @@ export const ClassroomStatusMonitoring: React.FC<Props> = ({ user, onNavigate })
 
           {exportScope === 'range' && (
             <Stack gap="xs">
-              <Group gap="sm" grow>
+              <Group gap="sm" wrap="wrap" grow>
                 <label className="csm-modal-date-field">
                   <span className="csm-modal-date-label">Start Date</span>
                   <input

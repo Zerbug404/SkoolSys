@@ -1,4 +1,7 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
+if (process.env.NODE_ENV !== 'test' && !process.env.NODE_TEST_CONTEXT) {
+  dotenv.config();
+}
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -7,6 +10,7 @@ import { runMigration007 } from './migrations/007_school_sections_and_assignment
 import { runMigration008 } from './migrations/008_classroom_status_tracking.js';
 import { runMigration009 } from './migrations/009_student_metadata_and_roll_numbers.js';
 import { runMigration010 } from './migrations/010_staff_registration_and_roles.js';
+import { runMigration011 } from './migrations/011_google_auth_and_staff_linking.js';
 import { createSafeDatabaseBackup, generateTimestampedBackupPath } from './backupUtils.js';
 
 export function getDbPath(): string {
@@ -141,7 +145,17 @@ export function isDatabasePopulated(targetDb: DatabaseSync = db): boolean {
 }
 
 export function initDatabase() {
-  const schema = `
+  const hasStaffAlready =
+    Number(
+      (
+        db
+          .prepare("SELECT COUNT(*) as cnt FROM sqlite_master WHERE type = 'table' AND name = 'staff'")
+          .get() as { cnt: number }
+      )?.cnt || 0
+    ) > 0;
+
+  if (!hasStaffAlready) {
+    const schema = `
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT UNIQUE NOT NULL,
@@ -571,6 +585,7 @@ export function initDatabase() {
   } catch (err) {
     // Ignore migration notice
   }
+  } // end if (!hasStaffAlready)
 
   // Safe migration 004: Attendance integrity, revisions & receipts
   // Inspect whether migration 004 is needed
@@ -796,8 +811,18 @@ export function initDatabase() {
       )?.cnt || 0
     ) > 0;
 
+  const hasStaff10 =
+    Number(
+      (
+        db
+          .prepare("SELECT COUNT(*) as cnt FROM sqlite_master WHERE type = 'table' AND name = 'staff'")
+          .get() as { cnt: number }
+      )?.cnt || 0
+    ) > 0;
+
   const needsMigration010 =
-    ver10 < 10 || !hasNewRoleCheck10 || !hasStaffProfiles10 || !hasAssignmentHistory10;
+    !hasStaff10 &&
+    (ver10 < 10 || !hasNewRoleCheck10 || !hasStaffProfiles10 || !hasAssignmentHistory10);
 
   if (needsMigration010) {
     let backupPath: string | null = null;
@@ -829,7 +854,104 @@ export function initDatabase() {
     }
   }
 
+  // Safe migration 011: Separate Staff Roster from Login Accounts & Google Sign-In
+  const vRow11 = db.prepare('PRAGMA user_version;').get() as { user_version: number };
+  const ver11 = Number(vRow11?.user_version || 0);
+  const hasUsers11 =
+    Number(
+      (
+        db
+          .prepare("SELECT COUNT(*) as cnt FROM sqlite_master WHERE type = 'table' AND name = 'users'")
+          .get() as { cnt: number }
+      )?.cnt || 0
+    ) > 0;
+  const hasStaff11 =
+    Number(
+      (
+        db
+          .prepare("SELECT COUNT(*) as cnt FROM sqlite_master WHERE type = 'table' AND name = 'staff'")
+          .get() as { cnt: number }
+      )?.cnt || 0
+    ) > 0;
+  const hasUserAccounts11 =
+    Number(
+      (
+        db
+          .prepare("SELECT COUNT(*) as cnt FROM sqlite_master WHERE type = 'table' AND name = 'user_accounts'")
+          .get() as { cnt: number }
+      )?.cnt || 0
+    ) > 0;
+  const hasAccessRequests11 =
+    Number(
+      (
+        db
+          .prepare("SELECT COUNT(*) as cnt FROM sqlite_master WHERE type = 'table' AND name = 'access_requests'")
+          .get() as { cnt: number }
+      )?.cnt || 0
+    ) > 0;
+  const hasLinks11 =
+    Number(
+      (
+        db
+          .prepare("SELECT COUNT(*) as cnt FROM sqlite_master WHERE type = 'table' AND name = 'staff_account_links'")
+          .get() as { cnt: number }
+      )?.cnt || 0
+    ) > 0;
+
+  const needsMigration011 =
+    ver11 < 11 || hasUsers11 || !hasStaff11 || !hasUserAccounts11 || !hasAccessRequests11 || !hasLinks11;
+
+  if (needsMigration011) {
+    let backupPath: string | null = null;
+    if (DB_PATH && DB_PATH !== ':memory:' && fs.existsSync(DB_PATH)) {
+      try {
+        const backupDir = path.join(path.dirname(path.resolve(DB_PATH)), 'backups');
+        backupPath = generateTimestampedBackupPath(DB_PATH, backupDir);
+        createSafeDatabaseBackup(db, backupPath);
+        console.log(`[Database Migration] Pre-migration backup verified at: ${backupPath}`);
+      } catch (backupErr: any) {
+        console.error('\n❌ FATAL: Pre-migration database backup failed before applying Migration 011!');
+        console.error(backupErr.message);
+        throw new Error(`Pre-migration database backup failed: ${backupErr.message}. Aborting startup.`);
+      }
+    }
+
+    try {
+      const result = runMigration011(db);
+      if (result.applied) {
+        console.log(`[Database Migration] Migration 011 applied successfully (Schema V${result.version}).`);
+      }
+    } catch (migErr: any) {
+      console.error('\n❌ FATAL: Migration 011 failed during server startup!');
+      console.error(migErr.message);
+      if (backupPath) {
+        console.error(`ACTION REQUIRED: Restore database from verified pre-migration backup: ${backupPath}`);
+      }
+      throw new Error(`Migration 011 failed: ${migErr.message}. Server startup halted.`);
+    }
+  }
+
   ensureStaffProfileMetaColumns(db);
+
+  db.exec(`
+    CREATE VIEW IF NOT EXISTS effective_daily_attendance AS
+      SELECT ar.session_id, ar.student_id,
+        CASE WHEN EXISTS (
+          SELECT 1 FROM attendance_records other
+          JOIN attendance_sessions os ON os.id = other.session_id
+          WHERE other.student_id = ar.student_id AND os.date = sess.date
+            AND os.status = 'submitted' AND other.status <> ar.status
+        ) THEN 'needs_review' ELSE ar.status END AS status,
+        ar.remarks
+      FROM attendance_records ar
+      JOIN attendance_sessions sess ON sess.id = ar.session_id
+      WHERE sess.status = 'submitted' AND NOT EXISTS (
+        SELECT 1 FROM attendance_records earlier
+        JOIN attendance_sessions es ON es.id = earlier.session_id
+        WHERE earlier.student_id = ar.student_id AND es.date = sess.date
+          AND es.status = 'submitted' AND es.id < sess.id
+      );
+  `);
 }
 
 const verifiedStaffMetaDbs = new WeakSet<DatabaseSync>();
@@ -842,14 +964,25 @@ function ensureTableColumn(targetDb: DatabaseSync, table: string, column: string
 }
 
 /**
- * Ensures idempotent additive columns exist on `users` and `staff_profiles` for both
- * existing databases and isolated test fixtures without resetting existing data.
+ * Ensures idempotent additive columns exist on `staff_profiles` (and legacy `users` if pre-V11)
+ * for both existing databases and isolated test fixtures without resetting existing data.
  */
 export function ensureStaffProfileMetaColumns(targetDb: DatabaseSync = db): void {
   if (verifiedStaffMetaDbs.has(targetDb)) return;
   try {
-    ensureTableColumn(targetDb, 'users', 'password_changed_at', 'TEXT');
-    ensureTableColumn(targetDb, 'users', 'email_updated_at', 'TEXT');
+    const hasUsers =
+      Number(
+        (
+          targetDb
+            .prepare("SELECT COUNT(*) as cnt FROM sqlite_master WHERE type = 'table' AND name = 'users'")
+            .get() as { cnt: number }
+        )?.cnt || 0
+      ) > 0;
+
+    if (hasUsers) {
+      ensureTableColumn(targetDb, 'users', 'password_changed_at', 'TEXT');
+      ensureTableColumn(targetDb, 'users', 'email_updated_at', 'TEXT');
+    }
 
     ensureTableColumn(targetDb, 'staff_profiles', 'designation', 'TEXT');
     ensureTableColumn(targetDb, 'staff_profiles', 'qualifications', 'TEXT');

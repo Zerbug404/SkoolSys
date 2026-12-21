@@ -15,7 +15,7 @@
 import { getAuthToken, getCurrentUser, invalidateAuthSession } from './client';
 
 export const OFFLINE_DB_NAME = 'skoolsys_offline_db';
-export const OFFLINE_DB_VERSION = 2;
+export const OFFLINE_DB_VERSION = 3;
 export const SCHOOL_ID = 'kcc';
 
 export interface MinimalStudent {
@@ -32,8 +32,11 @@ export interface MinimalStudent {
 }
 
 export interface CachedRoster {
-  key: string; // Composite key: `${SCHOOL_ID}:${userId}:${academicYearId}:${classId}`
+  key: string; // Composite key: `${SCHOOL_ID}:${accountId}:${userId}:${linkId}:${academicYearId}:${classId}:${date}`
   schoolId: typeof SCHOOL_ID;
+  accountId?: number;
+  staffId?: number;
+  linkId?: number;
   userId: number;
   academicYearId: number;
   classId: number;
@@ -50,6 +53,9 @@ export interface CachedRoster {
 export interface OfflineAttendanceMutation {
   clientMutationId: string; // UUID v4
   schoolId: typeof SCHOOL_ID;
+  accountId?: number;
+  staffId?: number;
+  linkId?: number;
   userId: number;
   academicYearId: number;
   classId: number;
@@ -68,6 +74,7 @@ export interface OfflineAttendanceMutation {
   originalTimestamp?: string;
   reauthorizedAt?: string;
   reauthorizedByUserId?: number;
+  reauthorizedByAccountId?: number;
   status: 'pending' | 'syncing' | 'conflicted' | 'legacy_review_required' | 'stale_review_required' | 'rejected';
   conflictDetails?: {
     code: string;
@@ -80,11 +87,52 @@ export interface OfflineAttendanceMutation {
 export interface QuarantinedAttendanceItem {
   id: string;
   schoolId: string;
-  source?: 'indexeddb_v1' | 'localstorage_v1_fallback';
+  source?: 'indexeddb_v1' | 'indexeddb_v2_unlinked' | 'localstorage_v1_fallback';
   originalData: any;
   quarantinedAt: string;
   reason: string;
   recovered?: boolean;
+}
+
+function resolveCurrentSessionScope(userId?: number): {
+  accountId: number | undefined;
+  staffId: number | undefined;
+  linkId: number | undefined;
+} {
+  if (typeof localStorage === 'undefined') {
+    return { accountId: undefined, staffId: userId, linkId: undefined };
+  }
+  const current = getCurrentUser();
+  if (!current) {
+    return { accountId: undefined, staffId: userId, linkId: undefined };
+  }
+  if (userId !== undefined && Number(current.id) !== Number(userId)) {
+    return { accountId: undefined, staffId: userId, linkId: undefined };
+  }
+  const parsedAccountId = Number(current.accountId);
+  const parsedLinkId = Number(current.linkId);
+  return {
+    accountId: Number.isFinite(parsedAccountId) && parsedAccountId > 0 ? parsedAccountId : undefined,
+    staffId: Number(current.staffId ?? current.id),
+    linkId: Number.isFinite(parsedLinkId) && parsedLinkId > 0 ? parsedLinkId : undefined
+  };
+}
+
+function matchesScopedEntry(
+  entry: { userId?: number; staffId?: number; accountId?: number; linkId?: number },
+  userId: number,
+  accountId?: number,
+  linkId?: number
+): boolean {
+  const entryStaffId = entry.staffId ?? entry.userId;
+  if (Number(entryStaffId) !== Number(userId)) return false;
+  if (accountId !== undefined) {
+    if (entry.accountId === undefined || Number(entry.accountId) !== Number(accountId)) return false;
+  }
+  if (linkId !== undefined) {
+    if (entry.linkId === undefined || Number(entry.linkId) !== Number(linkId)) return false;
+  }
+  return true;
 }
 
 /**
@@ -107,8 +155,8 @@ export function minimizeStudentForOffline(st: any): MinimalStudent {
 }
 
 /**
- * Opens or upgrades the IndexedDB to Version 2.
- * Migrates legacy v1 stores, quarantines unverified legacy queue entries,
+ * Opens or upgrades the IndexedDB to Version 3.
+ * Enforces strict account/staff/link partitioning, quarantines unverified v1/v2 entries,
  * and recovers any legacy localStorage fallback items.
  */
 export function openOfflineDB(): Promise<IDBDatabase> {
@@ -124,59 +172,81 @@ export function openOfflineDB(): Promise<IDBDatabase> {
       const db = (event.target as IDBOpenDBRequest).result;
       const oldVersion = event.oldVersion;
 
-      // 1. Cached Rosters Store
-      if (oldVersion < 2 && db.objectStoreNames.contains('cached_rosters')) {
-        // Old v1 store used keyPath: 'classId' which lacked user & year partitioning
-        db.deleteObjectStore('cached_rosters');
-      }
-      if (!db.objectStoreNames.contains('cached_rosters')) {
+      if (oldVersion < 3) {
+        // 1. Cached Rosters Store: recreate to enforce account + staff + link + year + class + date keys
+        if (db.objectStoreNames.contains('cached_rosters')) {
+          db.deleteObjectStore('cached_rosters');
+        }
         const rosterStore = db.createObjectStore('cached_rosters', { keyPath: 'key' });
         rosterStore.createIndex('by_user', 'userId', { unique: false });
+        rosterStore.createIndex('by_account', 'accountId', { unique: false });
         rosterStore.createIndex('by_class', 'classId', { unique: false });
-      }
 
-      // 2. Quarantined Store for unverified legacy queue entries
-      if (!db.objectStoreNames.contains('quarantined_attendance')) {
-        db.createObjectStore('quarantined_attendance', { keyPath: 'id' });
-      }
+        // 2. Quarantined Store for unverified legacy queue entries
+        if (!db.objectStoreNames.contains('quarantined_attendance')) {
+          db.createObjectStore('quarantined_attendance', { keyPath: 'id' });
+        }
 
-      // 3. Pending Attendance Mutations Store
-      if (oldVersion < 2 && db.objectStoreNames.contains('pending_attendance')) {
-        // In v1, pending_attendance had keyPath: 'id'. We must migrate to 'clientMutationId'.
-        // Any legacy entries missing v2 fields will be moved to quarantined_attendance.
-        const tx = (event.target as any).transaction as IDBTransaction;
-        const oldStore = tx.objectStore('pending_attendance');
+        // 3. Pending Attendance Mutations Store
+        const tx = (event.target as IDBOpenDBRequest).transaction as IDBTransaction;
         const qStore = tx.objectStore('quarantined_attendance');
-
-        const getAllReq = oldStore.getAll();
-        getAllReq.onsuccess = () => {
-          const items = getAllReq.result || [];
-          for (const item of items) {
-            // Quarantine legacy item lacking required revision / fingerprint
-            qStore.put({
-              id: item.id || item.clientMutationId || `legacy-idb-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-              schoolId: SCHOOL_ID,
-              source: 'indexeddb_v1',
-              originalData: item,
-              quarantinedAt: new Date().toISOString(),
-              reason: 'Legacy V1 IndexedDB entry lacking required revision, mode, or roster fingerprint.'
-            });
+        if (db.objectStoreNames.contains('pending_attendance')) {
+          const oldStore = tx.objectStore('pending_attendance');
+          if (oldVersion >= 2 && oldStore.keyPath === 'clientMutationId') {
+            if (!oldStore.indexNames.contains('by_account')) {
+              oldStore.createIndex('by_account', 'accountId', { unique: false });
+            }
+            const getAllReq = oldStore.getAll();
+            getAllReq.onsuccess = () => {
+              const items = getAllReq.result || [];
+              for (const item of items) {
+                const hasValidAccount = Number.isFinite(Number(item.accountId)) && Number(item.accountId) > 0;
+                const hasValidLink = Number.isFinite(Number(item.linkId)) && Number(item.linkId) > 0;
+                if (!hasValidAccount || !hasValidLink) {
+                  qStore.put({
+                    id: item.clientMutationId || item.id || `legacy-v2-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                    schoolId: SCHOOL_ID,
+                    source: 'indexeddb_v2_unlinked',
+                    originalData: item,
+                    quarantinedAt: new Date().toISOString(),
+                    reason: 'Legacy V2 IndexedDB entry lacking verifiable accountId or linkId attribution.'
+                  });
+                  oldStore.delete(item.clientMutationId);
+                } else if (item.staffId === undefined) {
+                  item.staffId = item.userId;
+                  oldStore.put(item);
+                }
+              }
+            };
+          } else {
+            const getAllReq = oldStore.getAll();
+            getAllReq.onsuccess = () => {
+              const items = getAllReq.result || [];
+              for (const item of items) {
+                qStore.put({
+                  id: item.id || item.clientMutationId || `legacy-idb-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                  schoolId: SCHOOL_ID,
+                  source: 'indexeddb_v1',
+                  originalData: item,
+                  quarantinedAt: new Date().toISOString(),
+                  reason: 'Legacy V1 IndexedDB entry lacking required revision, mode, or roster fingerprint.'
+                });
+              }
+              db.deleteObjectStore('pending_attendance');
+              const pendingStore = db.createObjectStore('pending_attendance', { keyPath: 'clientMutationId' });
+              pendingStore.createIndex('by_user', 'userId', { unique: false });
+              pendingStore.createIndex('by_account', 'accountId', { unique: false });
+              pendingStore.createIndex('by_status', 'status', { unique: false });
+              pendingStore.createIndex('by_user_class_date', ['userId', 'classId', 'date'], { unique: false });
+            };
           }
-          if (oldStore.keyPath !== 'clientMutationId') {
-            db.deleteObjectStore('pending_attendance');
-            const pendingStore = db.createObjectStore('pending_attendance', { keyPath: 'clientMutationId' });
-            pendingStore.createIndex('by_user', 'userId', { unique: false });
-            pendingStore.createIndex('by_status', 'status', { unique: false });
-            pendingStore.createIndex('by_user_class_date', ['userId', 'classId', 'date'], { unique: false });
-          }
-        };
-      }
-
-      if (!db.objectStoreNames.contains('pending_attendance')) {
-        const pendingStore = db.createObjectStore('pending_attendance', { keyPath: 'clientMutationId' });
-        pendingStore.createIndex('by_user', 'userId', { unique: false });
-        pendingStore.createIndex('by_status', 'status', { unique: false });
-        pendingStore.createIndex('by_user_class_date', ['userId', 'classId', 'date'], { unique: false });
+        } else {
+          const pendingStore = db.createObjectStore('pending_attendance', { keyPath: 'clientMutationId' });
+          pendingStore.createIndex('by_user', 'userId', { unique: false });
+          pendingStore.createIndex('by_account', 'accountId', { unique: false });
+          pendingStore.createIndex('by_status', 'status', { unique: false });
+          pendingStore.createIndex('by_user_class_date', ['userId', 'classId', 'date'], { unique: false });
+        }
       }
     };
 
@@ -281,14 +351,19 @@ export function buildRosterCacheKey(
   userId: number,
   academicYearId: number,
   classId: number,
-  date: string
+  date: string,
+  accountId?: number,
+  linkId?: number
 ): string {
-  return `${SCHOOL_ID}:${userId}:${academicYearId}:${classId}:${date}`;
+  const scope = resolveCurrentSessionScope(userId);
+  const resolvedAccountId = accountId ?? scope.accountId ?? 0;
+  const resolvedLinkId = linkId ?? scope.linkId ?? 0;
+  return `${SCHOOL_ID}:${resolvedAccountId}:${userId}:${resolvedLinkId}:${academicYearId}:${classId}:${date}`;
 }
 
 /**
  * Caches a class roster for offline roll-call.
- * Enforces PII minimization and resolves ONLY after transaction commit.
+ * Enforces PII minimization, account/link partitioning, and resolves ONLY after transaction commit.
  */
 export async function cacheClassRoster(
   userId: number,
@@ -304,13 +379,19 @@ export async function cacheClassRoster(
 ): Promise<void> {
   const token = getAuthToken();
   const db = await openOfflineDB();
-  if (token !== getAuthToken() || userId !== getCurrentUser()?.id) return;
+  const current = getCurrentUser();
+  if (token !== getAuthToken() || !current || Number(userId) !== Number(current.id)) return;
+  const scope = resolveCurrentSessionScope(userId);
+  if (scope.accountId === undefined || scope.linkId === undefined) return;
   const minimized = rawStudents.map(minimizeStudentForOffline);
-  const key = buildRosterCacheKey(userId, academicYearId, classId, date);
+  const key = buildRosterCacheKey(userId, academicYearId, classId, date, scope.accountId, scope.linkId);
 
   const entry: CachedRoster = {
     key,
     schoolId: SCHOOL_ID,
+    accountId: scope.accountId,
+    staffId: scope.staffId ?? userId,
+    linkId: scope.linkId,
     userId,
     academicYearId,
     classId,
@@ -336,18 +417,23 @@ export async function cacheClassRoster(
 }
 
 /**
- * Retrieves the cached class roster for a given user, academic year, class, and specific date.
- * Never leaks rosters across user accounts or across different dates.
+ * Retrieves the cached class roster for a given account, staff user, link, academic year, class, and date.
+ * Never leaks rosters across accounts, links, staff members, or dates.
  */
 export async function getCachedClassRoster(
   userId: number,
   academicYearId: number,
   classId: number,
-  date: string
+  date: string,
+  accountId?: number,
+  linkId?: number
 ): Promise<CachedRoster | null> {
   try {
     const db = await openOfflineDB();
-    const key = buildRosterCacheKey(userId, academicYearId, classId, date);
+    const scope = resolveCurrentSessionScope(userId);
+    const resolvedAccountId = accountId ?? scope.accountId;
+    const resolvedLinkId = linkId ?? scope.linkId;
+    const key = buildRosterCacheKey(userId, academicYearId, classId, date, resolvedAccountId, resolvedLinkId);
 
     return new Promise((resolve, reject) => {
       const tx = db.transaction('cached_rosters', 'readonly');
@@ -356,7 +442,7 @@ export async function getCachedClassRoster(
 
       req.onsuccess = () => {
         const item = req.result as CachedRoster | undefined;
-        if (item && item.date === date) {
+        if (item && item.date === date && matchesScopedEntry(item, userId, resolvedAccountId, resolvedLinkId)) {
           resolve(item);
         } else {
           resolve(null);
@@ -370,8 +456,15 @@ export async function getCachedClassRoster(
   }
 }
 
-export async function listCachedAttendanceClasses(userId: number) {
+export async function listCachedAttendanceClasses(
+  userId: number,
+  accountId?: number,
+  linkId?: number
+) {
   const db = await openOfflineDB();
+  const scope = resolveCurrentSessionScope(userId);
+  const resolvedAccountId = accountId ?? scope.accountId;
+  const resolvedLinkId = linkId ?? scope.linkId;
   const rosters = await new Promise<CachedRoster[]>((resolve, reject) => {
     const request = db.transaction('cached_rosters').objectStore('cached_rosters').index('by_user').getAll(userId);
     request.onsuccess = () => resolve(request.result);
@@ -380,6 +473,7 @@ export async function listCachedAttendanceClasses(userId: number) {
   const classes = new Map<number, { id: number; academic_year_id: number; name: string; section_id: number; student_count: number }>();
   for (const roster of rosters) {
     if (roster.schoolId !== SCHOOL_ID) continue;
+    if (!matchesScopedEntry(roster, userId, resolvedAccountId, resolvedLinkId)) continue;
     classes.set(roster.classId, {
       id: roster.classId,
       academic_year_id: roster.academicYearId,
@@ -398,34 +492,53 @@ export async function listCachedAttendanceClasses(userId: number) {
 export async function queueOfflineAttendance(
   mutation: OfflineAttendanceMutation
 ): Promise<OfflineAttendanceMutation> {
-  const db = await openOfflineDB();
-
-  // Guarantee immutable record of original creation time
-  if (!mutation.originalTimestamp) {
-    mutation.originalTimestamp = mutation.timestamp;
+  const scope = resolveCurrentSessionScope(mutation.userId);
+  const current = typeof localStorage !== 'undefined' ? getCurrentUser() : null;
+  if (current && Number(current.id) !== Number(mutation.userId)) {
+    throw new Error('UNAUTHORIZED_QUEUE_OWNERSHIP: Cannot queue offline attendance under another staff member.');
   }
+  const resolvedAccountId = mutation.accountId ?? scope.accountId;
+  const resolvedLinkId = mutation.linkId ?? scope.linkId;
+  if (!Number.isFinite(Number(resolvedAccountId)) || !Number.isFinite(Number(resolvedLinkId))) {
+    throw new Error('UNLINKED_OFFLINE_QUEUE: Active accountId and linkId are required to store offline attendance.');
+  }
+
+  const scopedMutation: OfflineAttendanceMutation = {
+    ...mutation,
+    staffId: mutation.staffId ?? scope.staffId ?? mutation.userId,
+    accountId: Number(resolvedAccountId),
+    linkId: Number(resolvedLinkId),
+    originalTimestamp: mutation.originalTimestamp || mutation.timestamp
+  };
+
+  const db = await openOfflineDB();
 
   return new Promise((resolve, reject) => {
     const tx = db.transaction('pending_attendance', 'readwrite');
     const store = tx.objectStore('pending_attendance');
-    store.put(mutation);
+    store.put(scopedMutation);
 
-    tx.oncomplete = () => resolve(mutation);
+    tx.oncomplete = () => resolve(scopedMutation);
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(new Error('Storage transaction aborted'));
   });
 }
 
 /**
- * Retrieves all pending attendance mutations strictly partitioned for the authenticated user.
- * Items belonging to other users on this shared device are completely hidden.
+ * Retrieves all pending attendance mutations strictly partitioned for the active account + staff + link.
+ * Items belonging to other Google accounts or other users on this shared device are completely hidden.
  */
 export async function getPendingAttendanceQueue(
-  userId: number
+  userId: number,
+  accountId?: number,
+  linkId?: number
 ): Promise<OfflineAttendanceMutation[]> {
   try {
     await recoverInterruptedSyncingItems();
     const db = await openOfflineDB();
+    const scope = resolveCurrentSessionScope(userId);
+    const resolvedAccountId = accountId ?? scope.accountId;
+    const resolvedLinkId = linkId ?? scope.linkId;
 
     return new Promise((resolve, reject) => {
       const tx = db.transaction('pending_attendance', 'readonly');
@@ -434,7 +547,9 @@ export async function getPendingAttendanceQueue(
       const req = index.getAll(userId);
 
       req.onsuccess = () => {
-        const items: OfflineAttendanceMutation[] = req.result || [];
+        const items: OfflineAttendanceMutation[] = (req.result || []).filter((item: OfflineAttendanceMutation) =>
+          matchesScopedEntry(item, userId, resolvedAccountId, resolvedLinkId)
+        );
         // Sort by timestamp ascending
         items.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
         resolve(items);
@@ -462,8 +577,15 @@ export interface UnsyncedWorkSummary {
  * Returns a comprehensive, itemized accounting of all unsaved and uncommitted work
  * stored in local IndexedDB (pending, conflicted, rejected, syncing, aged review, and quarantined).
  */
-export async function getUnsyncedWorkSummary(userId?: number): Promise<UnsyncedWorkSummary> {
+export async function getUnsyncedWorkSummary(
+  userId?: number,
+  accountId?: number,
+  linkId?: number
+): Promise<UnsyncedWorkSummary> {
   const db = await openOfflineDB();
+  const scope = resolveCurrentSessionScope(userId);
+  const resolvedAccountId = accountId ?? scope.accountId;
+  const resolvedLinkId = linkId ?? scope.linkId;
 
   const pendingItems = await new Promise<OfflineAttendanceMutation[]>((resolve, reject) => {
     const tx = db.transaction('pending_attendance', 'readonly');
@@ -472,7 +594,7 @@ export async function getUnsyncedWorkSummary(userId?: number): Promise<UnsyncedW
     req.onsuccess = () => {
       const all = (req.result || []) as OfflineAttendanceMutation[];
       if (userId !== undefined) {
-        resolve(all.filter((item) => item.userId === userId));
+        resolve(all.filter((item) => matchesScopedEntry(item, userId, resolvedAccountId, resolvedLinkId)));
       } else {
         resolve(all);
       }
@@ -622,10 +744,15 @@ export async function updatePendingItemStatus(
 }
 
 /**
- * Purges cached rosters for the specified user upon logout.
- * Note: Unsynced pending mutations are PRESERVED safely in IDB.
+ * Purges cached rosters for the specified user/account upon logout or account switch.
+ * Note: Unsynced pending mutations are PRESERVED safely in IDB under their account/link partition.
  */
-export async function clearCachedRostersForUser(userId: number, classId?: number): Promise<void> {
+export async function clearCachedRostersForUser(
+  userId: number,
+  classId?: number,
+  accountId?: number,
+  linkId?: number
+): Promise<void> {
   try {
     const db = await openOfflineDB();
     const tx = db.transaction('cached_rosters', 'readwrite');
@@ -636,7 +763,10 @@ export async function clearCachedRostersForUser(userId: number, classId?: number
     req.onsuccess = () => {
       const items: CachedRoster[] = req.result || [];
       for (const item of items) {
-        if (classId === undefined || item.classId === classId) store.delete(item.key);
+        const classMatches = classId === undefined || item.classId === classId;
+        const accountMatches = accountId === undefined || item.accountId === accountId;
+        const linkMatches = linkId === undefined || item.linkId === linkId;
+        if (classMatches && accountMatches && linkMatches) store.delete(item.key);
       }
     };
 
@@ -650,11 +780,25 @@ export async function clearCachedRostersForUser(userId: number, classId?: number
 }
 
 const ROSTER_INVALIDATION = 'skoolsys_roster_access';
-type RosterAccessChange = { userId: number; classId: number; nonce: string };
+type RosterAccessChange = {
+  userId: number;
+  accountId?: number;
+  linkId?: number;
+  classId: number;
+  nonce: string;
+};
 
-export function watchRosterAccess(userId: number, onChange: (classId: number) => void): () => void {
+export function watchRosterAccess(
+  userId: number,
+  onChange: (classId: number) => void,
+  accountId?: number,
+  linkId?: number
+): () => void {
   const handleChange = (change: RosterAccessChange) => {
-    if (change.userId === userId) onChange(change.classId);
+    if (change.userId !== userId) return;
+    if (accountId !== undefined && change.accountId !== undefined && change.accountId !== accountId) return;
+    if (linkId !== undefined && change.linkId !== undefined && change.linkId !== linkId) return;
+    onChange(change.classId);
   };
   const handleEvent = (event: Event) => handleChange((event as CustomEvent<RosterAccessChange>).detail);
   const handleStorage = (event: StorageEvent) => {
@@ -669,9 +813,16 @@ export function watchRosterAccess(userId: number, onChange: (classId: number) =>
 }
 
 export function invalidateRosterAccess(userId: number, classId: number, token: string | null) {
-  if (!token || getAuthToken() !== token || getCurrentUser()?.id !== userId) return;
-  void clearCachedRostersForUser(userId, classId);
-  const change: RosterAccessChange = { userId, classId, nonce: crypto.randomUUID() };
+  const current = getCurrentUser();
+  if (!token || getAuthToken() !== token || current?.id !== userId) return;
+  void clearCachedRostersForUser(userId, classId, current?.accountId, current?.linkId);
+  const change: RosterAccessChange = {
+    userId,
+    accountId: current?.accountId,
+    linkId: current?.linkId,
+    classId,
+    nonce: crypto.randomUUID()
+  };
   localStorage.setItem(ROSTER_INVALIDATION, JSON.stringify(change));
   window.dispatchEvent(new CustomEvent(ROSTER_INVALIDATION, { detail: change }));
 }
@@ -736,7 +887,13 @@ export async function syncPendingQueue(
   inProgress?: boolean;
   staleReviewCount?: number;
 }> {
-  if (getAuthToken() !== token || getCurrentUser()?.id !== userId) {
+  const current = getCurrentUser();
+  if (getAuthToken() !== token || !current || Number(current.id) !== Number(userId)) {
+    return { synced: 0, conflicted: 0, rejected: 0, results: [], authRequired: true };
+  }
+  const currentAccountId = Number(current.accountId);
+  const currentLinkId = Number(current.linkId);
+  if (!Number.isFinite(currentAccountId) || !Number.isFinite(currentLinkId) || currentAccountId <= 0 || currentLinkId <= 0) {
     return { synced: 0, conflicted: 0, rejected: 0, results: [], authRequired: true };
   }
   if (isSyncInProgress) {
@@ -749,7 +906,7 @@ export async function syncPendingQueue(
     // 1. Recover any prior in-flight items left in 'syncing' state
     await recoverInterruptedSyncingItems();
 
-    const queue = await getPendingAttendanceQueue(userId);
+    const queue = await getPendingAttendanceQueue(userId, currentAccountId, currentLinkId);
 
     // KCC-POL-004: Validate 7-day retention age on pending mutations
     // Any record older than 7 days (MAX_OFFLINE_RETENTION_MS) MUST NOT be auto-synced.
@@ -758,6 +915,9 @@ export async function syncPendingQueue(
     const expired: OfflineAttendanceMutation[] = [];
 
     for (const item of queue) {
+      if (Number(item.accountId) !== currentAccountId || Number(item.linkId) !== currentLinkId) {
+        continue;
+      }
       if (item.status === 'pending') {
         if (isMutationExpired(item)) {
           expired.push(item);
@@ -789,7 +949,14 @@ export async function syncPendingQueue(
       await updatePendingItemStatus(item.clientMutationId, 'syncing');
     }
 
-    if (getAuthToken() !== token || getCurrentUser()?.id !== userId) {
+    const latestUser = getCurrentUser();
+    if (
+      getAuthToken() !== token ||
+      !latestUser ||
+      Number(latestUser.id) !== Number(userId) ||
+      Number(latestUser.accountId) !== currentAccountId ||
+      Number(latestUser.linkId) !== currentLinkId
+    ) {
       for (const item of eligible) await updatePendingItemStatus(item.clientMutationId, 'pending');
       return { synced: 0, conflicted: 0, rejected: 0, results: [], authRequired: true };
     }
@@ -903,7 +1070,7 @@ export async function syncPendingQueue(
           receivedAt: new Date().toISOString()
         });
       } else if (res.status === 'rejected') {
-        if (res.code === 'ACCOUNT_DEACTIVATED') invalidateAuthSession(token);
+        if (res.code === 'ACCOUNT_DEACTIVATED' || res.code === 'LINK_REVOKED') invalidateAuthSession(token);
         const item = eligibleById.get(mutationId);
         if (item && res.code === 'UNASSIGNED_CLASS_TEACHER') invalidateRosterAccess(userId, item.classId, token);
         rejected++;
@@ -1012,8 +1179,13 @@ export async function reauthorizeStaleItem(
   clientMutationId: string,
   currentUserId: number,
   freshServerRevision?: number,
-  freshRosterFingerprint?: string
+  freshRosterFingerprint?: string,
+  currentAccountId?: number,
+  currentLinkId?: number
 ): Promise<void> {
+  const scope = resolveCurrentSessionScope(currentUserId);
+  const resolvedAccountId = currentAccountId ?? scope.accountId;
+  const resolvedLinkId = currentLinkId ?? scope.linkId;
   const db = await openOfflineDB();
 
   return new Promise((resolve, reject) => {
@@ -1028,11 +1200,16 @@ export async function reauthorizeStaleItem(
         return;
       }
 
-      // Security check: Teacher identity must match the author of the offline mutation
-      if (item.userId !== currentUserId) {
+      // Security check: Staff member, Google account, and link must match the author of the offline mutation
+      const itemStaffId = item.staffId ?? item.userId;
+      if (
+        Number(itemStaffId) !== Number(currentUserId) ||
+        (resolvedAccountId !== undefined && Number(item.accountId) !== Number(resolvedAccountId)) ||
+        (resolvedLinkId !== undefined && Number(item.linkId) !== Number(resolvedLinkId))
+      ) {
         reject(
           new Error(
-            `UNAUTHORIZED_QUEUE_OWNERSHIP: Teacher with user ID ${currentUserId} is not authorized to re-authorize offline records recorded by user ID ${item.userId}.`
+            `UNAUTHORIZED_QUEUE_OWNERSHIP: Current account/link is not authorized to re-authorize offline records owned by another account.`
           )
         );
         return;
@@ -1042,6 +1219,9 @@ export async function reauthorizeStaleItem(
       item.originalTimestamp = item.originalTimestamp || item.timestamp;
       item.reauthorizedAt = new Date().toISOString();
       item.reauthorizedByUserId = currentUserId;
+      if (resolvedAccountId !== undefined) {
+        item.reauthorizedByAccountId = resolvedAccountId;
+      }
 
       if (freshServerRevision !== undefined) {
         item.baseRevision = freshServerRevision;
@@ -1105,12 +1285,14 @@ export function exportMutationJson(mutation: OfflineAttendanceMutation): string 
 if (typeof window !== 'undefined') {
   if (import.meta.env.DEV && ((window as any).__SKOOLSYS_TEST_MODE__ === true || (window as any).__ENABLE_OFFLINE_TEST_HOOKS__ === true)) {
     (window as any).__skoolsys_offline = {
+      OFFLINE_DB_VERSION,
       openOfflineDB,
       migrateLegacyLocalStorageQueue,
       buildRosterCacheKey,
       cacheClassRoster,
       getCachedClassRoster,
       getPendingAttendanceQueue,
+      getUnsyncedWorkSummary,
       getDeviceQuarantineSummary,
       queueOfflineAttendance,
       clearCachedRostersForUser

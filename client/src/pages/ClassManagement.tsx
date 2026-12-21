@@ -275,7 +275,7 @@ export const ClassManagement: React.FC<ClassManagementProps> = ({ onClassChanged
     <Stack gap="lg">
       {/* 1. Summary Metrics Cards */}
       <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="md">
-        <Paper p="md" radius="md" withBorder bg="white">
+        <Paper p="md" radius="md" withBorder bg="var(--bg-surface)">
           <Text size="xs" c="dimmed" fw={700} tt="uppercase" style={{ letterSpacing: '0.04em' }}>
             Total Classes
           </Text>
@@ -284,7 +284,7 @@ export const ClassManagement: React.FC<ClassManagementProps> = ({ onClassChanged
           </Text>
         </Paper>
 
-        <Paper p="md" radius="md" withBorder bg="white">
+        <Paper p="md" radius="md" withBorder bg="var(--bg-surface)">
           <Text size="xs" c="dimmed" fw={700} tt="uppercase" style={{ letterSpacing: '0.04em' }}>
             Section Assigned
           </Text>
@@ -293,14 +293,14 @@ export const ClassManagement: React.FC<ClassManagementProps> = ({ onClassChanged
           </Text>
         </Paper>
 
-        <Paper p="md" radius="md" withBorder bg="white">
+        <Paper p="md" radius="md" withBorder bg="var(--bg-surface)">
           <Text size="xs" c="dimmed" fw={700} tt="uppercase" style={{ letterSpacing: '0.04em' }}>
             Unassigned Classes
           </Text>
           <Text
             size="xl"
             fw={800}
-            c={metrics.unassigned > 0 ? 'statusAmber.7' : 'slate.6'}
+            c={metrics.unassigned > 0 ? 'statusAmber.7' : 'dimmed'}
             mt={4}
             style={{ fontVariantNumeric: 'tabular-nums' }}
           >
@@ -308,11 +308,11 @@ export const ClassManagement: React.FC<ClassManagementProps> = ({ onClassChanged
           </Text>
         </Paper>
 
-        <Paper p="md" radius="md" withBorder bg="white">
+        <Paper p="md" radius="md" withBorder bg="var(--bg-surface)">
           <Text size="xs" c="dimmed" fw={700} tt="uppercase" style={{ letterSpacing: '0.04em' }}>
             Total Enrollment
           </Text>
-          <Text size="xl" fw={800} c="slate.9" mt={4} style={{ fontVariantNumeric: 'tabular-nums' }}>
+          <Text size="xl" fw={800} c="var(--text-main)" mt={4} style={{ fontVariantNumeric: 'tabular-nums' }}>
             {metrics.totalStudents}{' '}
             <Text component="span" size="xs" fw={500} c="dimmed">
               pupils
@@ -322,7 +322,7 @@ export const ClassManagement: React.FC<ClassManagementProps> = ({ onClassChanged
       </SimpleGrid>
 
       {/* 2. Main Directory Card */}
-      <Card radius="md" withBorder p={0} bg="white" className="cm-directory-card">
+      <Card radius="md" withBorder p={0} bg="var(--bg-surface)" className="cm-directory-card">
         <div className="cm-header-block">
           <div className="cm-header-top">
             <div className="cm-header-titles">
@@ -456,7 +456,7 @@ export const ClassManagement: React.FC<ClassManagementProps> = ({ onClassChanged
                   return (
                     <Table.Tr key={cls.id}>
                       <Table.Td style={{ whiteSpace: 'nowrap' }}>
-                        <Text fw={700} size="sm" c="slate.9">
+                        <Text fw={700} size="sm" c="var(--text-main)">
                           {cls.name}
                         </Text>
                       </Table.Td>

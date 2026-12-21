@@ -16,7 +16,9 @@ import { buildStudentDiffList, ConflictStudentDiff, readAttendanceConflict, reso
 import { ConfirmModal, showAppNotification } from '../ui/mantine';
 import './offlineBanner.css';
 
-export const OfflineBanner: React.FC<{ currentUser: { id: number; role: string; username: string } }> = ({ currentUser }) => {
+export const OfflineBanner: React.FC<{
+  currentUser: { id: number; accountId?: number; linkId?: number; role: string; username: string; email?: string };
+}> = ({ currentUser }) => {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [pendingQueue, setPendingQueue] = useState<OfflineAttendanceMutation[]>([]);
   const [quarantinedItems, setQuarantinedItems] = useState<QuarantinedAttendanceItem[]>([]);
@@ -49,7 +51,7 @@ export const OfflineBanner: React.FC<{ currentUser: { id: number; role: string; 
   useEffect(() => watchRosterAccess(currentUser.id, (classId) => {
     if (staleReviewRequest.current?.classId === classId) staleReviewRequest.current = null;
     setActiveStaleReview(current => current?.item.classId === classId ? null : current);
-  }), [currentUser.id]);
+  }, currentUser.accountId, currentUser.linkId), [currentUser.id, currentUser.accountId, currentUser.linkId]);
 
   const checkQueue = useCallback(async () => {
     if (!currentUser?.id) {
@@ -57,7 +59,7 @@ export const OfflineBanner: React.FC<{ currentUser: { id: number; role: string; 
       setQuarantinedItems([]);
       return;
     }
-    const queue = await getPendingAttendanceQueue(currentUser.id);
+    const queue = await getPendingAttendanceQueue(currentUser.id, currentUser.accountId, currentUser.linkId);
     setPendingQueue(queue);
     try {
       const qSummary = await getDeviceQuarantineSummary();
@@ -65,7 +67,7 @@ export const OfflineBanner: React.FC<{ currentUser: { id: number; role: string; 
     } catch {
       // Ignore IDB errors during early boot
     }
-  }, [currentUser.id]);
+  }, [currentUser.id, currentUser.accountId, currentUser.linkId]);
 
   const handleAutoSync = useCallback(async () => {
     const token = getAuthToken();
@@ -132,7 +134,13 @@ export const OfflineBanner: React.FC<{ currentUser: { id: number; role: string; 
 
   // Step 1: Start per-student discrepancy review comparing stale offline draft against live server
   const handleStartStaleReview = async (item: OfflineAttendanceMutation) => {
-    if (item.userId !== currentUser?.id) return;
+    if (
+      item.userId !== currentUser?.id ||
+      (currentUser?.accountId !== undefined && item.accountId !== currentUser.accountId) ||
+      (currentUser?.linkId !== undefined && item.linkId !== currentUser.linkId)
+    ) {
+      return;
+    }
     setStaleError(null);
     setReauthorizingId(item.clientMutationId);
     const request = { classId: item.classId };
@@ -194,7 +202,15 @@ export const OfflineBanner: React.FC<{ currentUser: { id: number; role: string; 
     if (!activeStaleReview) return;
     const { item, freshSession, diffs, targetMode } = activeStaleReview;
     const token = getAuthToken();
-    if (item.userId !== getCurrentUser()?.id) return;
+    const active = getCurrentUser();
+    if (
+      !active ||
+      item.userId !== active.id ||
+      (active.accountId !== undefined && item.accountId !== active.accountId) ||
+      (active.linkId !== undefined && item.linkId !== active.linkId)
+    ) {
+      return;
+    }
     const resolvedRecords = resolveAttendanceChoices(diffs);
 
     // Rule ATT-015: Submitted register requires 100% complete roster marking
@@ -323,6 +339,8 @@ export const OfflineBanner: React.FC<{ currentUser: { id: number; role: string; 
           confidentiality: 'STRICTLY CONFIDENTIAL — CONTAINS UNVERIFIED LEGACY ATTENDANCE DATA',
           exportedBy: {
             id: currentUser?.id,
+            accountId: currentUser?.accountId,
+            email: currentUser?.email,
             username: currentUser?.username,
             role: currentUser?.role
           },
@@ -383,9 +401,9 @@ export const OfflineBanner: React.FC<{ currentUser: { id: number; role: string; 
       <div
         className={`offline-banner ${isOnline && pendingQueue.length === 0 ? 'synced' : ''}`}
         style={{
-          background: isConflictState ? '#fef3c7' : isRejectedState ? '#fee2e2' : isStaleState ? '#e0e7ff' : undefined,
-          color: isConflictState ? '#92400e' : isRejectedState ? '#991b1b' : isStaleState ? '#3730a3' : undefined,
-          borderBottom: isConflictState ? '1px solid #f59e0b' : isRejectedState ? '1px solid #ef4444' : isStaleState ? '1px solid #6366f1' : undefined
+          background: isConflictState ? 'var(--late-bg)' : isRejectedState ? 'var(--absent-bg)' : isStaleState ? 'var(--primary-light)' : undefined,
+          color: isConflictState ? 'var(--late)' : isRejectedState ? 'var(--absent)' : isStaleState ? 'var(--primary)' : undefined,
+          borderBottom: isConflictState ? '1px solid var(--late-border)' : isRejectedState ? '1px solid var(--absent-border)' : isStaleState ? '1px solid var(--primary-border)' : undefined
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
@@ -433,7 +451,7 @@ export const OfflineBanner: React.FC<{ currentUser: { id: number; role: string; 
               onClick={handleManualSync}
               disabled={isSyncing}
               className="btn btn-sm"
-              style={{ background: 'white', color: '#1e293b' }}
+              style={{ background: 'var(--bg-surface)', color: 'var(--text-main)', border: '1px solid var(--border-hover)' }}
             >
               <RefreshCw size={14} className={isSyncing ? 'animate-spin' : ''} />
               {isSyncing ? 'Syncing...' : `Sync Now (${pendingCount})`}
@@ -487,7 +505,7 @@ export const OfflineBanner: React.FC<{ currentUser: { id: number; role: string; 
                     >
                       <ArrowLeft size={14} style={{ marginRight: '0.25rem' }} /> Back
                     </button>
-                    <h4 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: '#312e81' }}>
+                    <h4 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: 'var(--primary)' }}>
                       Reconcile {activeStaleReview.item.className || `Class ${activeStaleReview.item.classId}`} — {activeStaleReview.item.date}
                     </h4>
                   </div>
@@ -504,12 +522,12 @@ export const OfflineBanner: React.FC<{ currentUser: { id: number; role: string; 
                   </button>
                 </div>
 
-                <div style={{ background: '#fef3c7', color: '#92400e', border: '1px solid #f59e0b', padding: '0.6rem 0.8rem', borderRadius: 'var(--radius-sm)', fontSize: '0.8rem', marginBottom: '0.75rem', lineHeight: 1.4 }}>
+                <div style={{ background: 'var(--late-bg)', color: 'var(--late)', border: '1px solid var(--late-border)', padding: '0.6rem 0.8rem', borderRadius: 'var(--radius-sm)', fontSize: '0.8rem', marginBottom: '0.75rem', lineHeight: 1.4 }}>
                   <strong>Institutional Policy KCC-POL-004 Enforcement:</strong> Aged offline records cannot automatically overwrite live server data. Review discrepancies below. Deliberate per-pupil choices are required before saving against Server Revision {activeStaleReview.freshSession.serverRevision}.
                 </div>
 
                 {activeStaleReview.error && (
-                  <div style={{ background: '#fee2e2', color: '#991b1b', padding: '0.6rem 0.8rem', borderRadius: 'var(--radius-sm)', fontSize: '0.825rem', marginBottom: '0.75rem' }}>
+                  <div style={{ background: 'var(--absent-bg)', color: 'var(--absent)', border: '1px solid var(--absent-border)', padding: '0.6rem 0.8rem', borderRadius: 'var(--radius-sm)', fontSize: '0.825rem', marginBottom: '0.75rem' }}>
                     ⚠️ {activeStaleReview.error}
                   </div>
                 )}
@@ -530,7 +548,7 @@ export const OfflineBanner: React.FC<{ currentUser: { id: number; role: string; 
                           key={d.student_id}
                           style={{
                             borderBottom: '1px solid var(--border-color)',
-                            background: d.serverChangedAgain ? '#fef2f2' : d.isDiff ? '#fffbeb' : undefined
+                            background: d.serverChangedAgain ? 'var(--absent-bg)' : d.isDiff ? 'var(--late-bg)' : undefined
                           }}
                         >
                           <td style={{ padding: '0.5rem 0.75rem' }}>
@@ -538,13 +556,13 @@ export const OfflineBanner: React.FC<{ currentUser: { id: number; role: string; 
                             <div style={{ fontSize: '0.725rem', color: 'var(--text-muted)' }}>{d.admission_no}</div>
                           </td>
                           <td style={{ padding: '0.5rem 0.75rem' }}>
-                            <span className="badge" style={{ textTransform: 'capitalize', background: '#e0e7ff', color: '#3730a3' }}>
+                            <span className="badge" style={{ textTransform: 'capitalize', background: 'var(--primary-light)', color: 'var(--primary)' }}>
                               {d.localStatus || 'unmarked'}
                             </span>
                             {d.localRemarks && <div style={{ fontSize: '0.725rem', color: 'var(--text-muted)' }}>{d.localRemarks}</div>}
                           </td>
                           <td style={{ padding: '0.5rem 0.75rem' }}>
-                            <span className="badge" style={{ textTransform: 'capitalize', background: '#dcfce7', color: '#166534' }}>
+                            <span className="badge" style={{ textTransform: 'capitalize', background: 'var(--present-bg)', color: 'var(--present)' }}>
                               {d.serverStatus || 'unmarked'}
                             </span>
                             {d.serverRemarks && <div style={{ fontSize: '0.725rem', color: 'var(--text-muted)' }}>{d.serverRemarks}</div>}
@@ -633,7 +651,7 @@ export const OfflineBanner: React.FC<{ currentUser: { id: number; role: string; 
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                     <AlertTriangle size={24} color="#4f46e5" />
-                    <h3 style={{ fontSize: '1.2rem', fontWeight: 800, margin: 0, color: '#312e81' }}>
+                    <h3 style={{ fontSize: '1.2rem', fontWeight: 800, margin: 0, color: 'var(--primary)' }}>
                       {conflictedCount ? 'Offline Attendance Conflict Review' : 'Aged Offline Attendance Review (7-Day Retention Expiry)'}
                     </h3>
                   </div>
@@ -641,7 +659,7 @@ export const OfflineBanner: React.FC<{ currentUser: { id: number; role: string; 
                     type="button"
                     onClick={() => setShowStaleModal(false)}
                     className="btn btn-icon"
-                    style={{ padding: '0.25rem', border: 'none', background: 'transparent', cursor: 'pointer' }}
+                    style={{ padding: '0.25rem', border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--text-muted)' }}
                   >
                     <X size={20} />
                   </button>
@@ -652,7 +670,7 @@ export const OfflineBanner: React.FC<{ currentUser: { id: number; role: string; 
                 </p>
 
                 {staleError && (
-                  <div style={{ background: '#fee2e2', color: '#991b1b', padding: '0.6rem 0.8rem', borderRadius: 'var(--radius-sm)', fontSize: '0.825rem', marginBottom: '0.75rem' }}>
+                  <div style={{ background: 'var(--absent-bg)', color: 'var(--absent)', border: '1px solid var(--absent-border)', padding: '0.6rem 0.8rem', borderRadius: 'var(--radius-sm)', fontSize: '0.825rem', marginBottom: '0.75rem' }}>
                     ⚠️ {staleError}
                   </div>
                 )}
@@ -680,7 +698,7 @@ export const OfflineBanner: React.FC<{ currentUser: { id: number; role: string; 
                               Recorded on: {new Date(item.originalTimestamp || item.timestamp).toLocaleString()} ({item.records?.length || 0} students, {item.mode} mode)
                             </div>
                           </div>
-                          <span className="badge" style={{ background: '#e0e7ff', color: '#3730a3', fontSize: '0.725rem' }}>
+                          <span className="badge" style={{ background: 'var(--primary-light)', color: 'var(--primary)', fontSize: '0.725rem' }}>
                             Author: {currentUser.username}
                           </span>
                         </div>
@@ -720,7 +738,7 @@ export const OfflineBanner: React.FC<{ currentUser: { id: number; role: string; 
                               <AlertTriangle size={15} />
                               Administrator Quarantine Recovery & Disposal ({quarantinedItems.length})
                             </h5>
-                            <span className="badge" style={{ background: '#fef3c7', color: '#92400e', fontSize: '0.7rem', fontWeight: 700 }}>
+                            <span className="badge" style={{ background: 'var(--late-bg)', color: 'var(--late)', fontSize: '0.7rem', fontWeight: 700 }}>
                               Admin Authorized
                             </span>
                           </div>
@@ -732,8 +750,8 @@ export const OfflineBanner: React.FC<{ currentUser: { id: number; role: string; 
                               <div
                                 key={q.id}
                                 style={{
-                                  background: '#fffbeb',
-                                  border: '1px solid #fef3c7',
+                                  background: 'var(--late-bg)',
+                                  border: '1px solid var(--late-border)',
                                   borderRadius: 'var(--radius-sm)',
                                   padding: '0.6rem 0.75rem',
                                   fontSize: '0.775rem'
@@ -771,12 +789,12 @@ export const OfflineBanner: React.FC<{ currentUser: { id: number; role: string; 
                           </div>
                         </>
                       ) : (
-                        <div style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 'var(--radius-sm)', padding: '0.75rem' }}>
-                          <h5 style={{ margin: '0 0 0.25rem 0', color: '#475569', display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85rem', fontWeight: 700 }}>
-                            <AlertTriangle size={15} color="#64748b" />
+                        <div style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-sm)', padding: '0.75rem' }}>
+                          <h5 style={{ margin: '0 0 0.25rem 0', color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85rem', fontWeight: 700 }}>
+                            <AlertTriangle size={15} color="var(--text-muted)" />
                             Device Quarantine Notice ({quarantinedItems.length} legacy unassigned record{quarantinedItems.length > 1 ? 's' : ''})
                           </h5>
-                          <p style={{ fontSize: '0.75rem', color: '#64748b', margin: 0, lineHeight: 1.4 }}>
+                          <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', margin: 0, lineHeight: 1.4 }}>
                             <strong>Pupil Data Protection Safeguard:</strong> This workstation holds {quarantinedItems.length} quarantined legacy record(s) from earlier application versions with unverified authorship. In accordance with KCC Student Data Protection Policy, class teachers may not inspect, export raw JSON, or delete unverified pupil records. Please contact a System Administrator to perform authorized recovery or data disposal.
                           </p>
                         </div>

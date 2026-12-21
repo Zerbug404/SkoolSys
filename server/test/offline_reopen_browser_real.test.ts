@@ -202,7 +202,7 @@ it('C02: reconnecting with an expired server session hides the roster and retain
     await page.getByRole('button', { name: /Mark .* Present/ }).tap();
     await page.getByRole('button', { name: 'Save Draft' }).tap();
     await waitForOfflineState(page, teacherId, true, 'pending');
-    sqlite.prepare('UPDATE users SET token_version = token_version + 1 WHERE id = ?').run(teacherId);
+    sqlite.prepare('UPDATE user_accounts SET token_version = token_version + 1 WHERE id IN (SELECT account_id FROM staff_account_links WHERE staff_id = ? AND ended_at IS NULL)').run(teacherId);
     const sync = page.waitForResponse(response => response.url().endsWith('/api/attendance/sync'));
     await context.setOffline(false);
     assert.equal((await sync).status(), 401);
@@ -232,7 +232,7 @@ it('C02: an offline tab applies the existing session expiry and keeps unsynced w
     await page.getByRole('button', { name: 'Save Draft' }).tap();
     await waitForOfflineState(page, fixture.classTeacher.id, true, 'pending');
     await page.clock.fastForward(6 * 60 * 1000);
-    await page.getByPlaceholder('e.g. admin@skoolsys.edu').waitFor();
+    await page.getByRole('heading', { name: 'Sign in', exact: true }).waitFor();
     assert.equal(await page.getByText(fixture.studentA.name, { exact: true }).count(), 0);
     await waitForOfflineState(page, fixture.classTeacher.id, false, 'pending');
   } finally {
@@ -246,6 +246,7 @@ async function openMobileRegister(context: BrowserContext, host = origin) {
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   await page.goto(host + '/#/mobile-attendance');
+  await page.locator('.att-section-card').or(page.getByPlaceholder('e.g. admin@skoolsys.edu')).first().waitFor();
   if (await page.getByPlaceholder('e.g. admin@skoolsys.edu').isVisible()) await signIn(page);
   await openRegister(page);
   return page;
@@ -254,7 +255,7 @@ async function openMobileRegister(context: BrowserContext, host = origin) {
 async function waitForOfflineState(page: Page, userId: number, roster: boolean, pendingStatus?: string) {
   await page.waitForFunction(async ({ owner, hasRoster, state }) => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const open = indexedDB.open('skoolsys_offline_db', 2);
+      const open = indexedDB.open('skoolsys_offline_db');
       open.onsuccess = () => resolve(open.result);
       open.onerror = () => reject(open.error);
     });
@@ -401,8 +402,11 @@ it('Mobile view switching preserves a correction after a real concurrency error 
     await late.tap();
     assert.equal(await late.getAttribute('aria-pressed'), 'true');
 
-    const login = await context.request.post(origin + '/api/auth/login', { data: fixture.adminUser });
-    assert.equal(login.status(), 200);
+    const login = await context.request.post(origin + '/api/auth/login', {
+      headers: { Origin: origin },
+      data: fixture.adminUser
+    });
+    assert.equal(login.status(), 200, await login.text());
     const headers = { Authorization: 'Bearer ' + (await login.json()).token };
     const register = new URL('/api/attendance/session', origin);
     register.search = new URLSearchParams({ classId: String(fixture.testClassA.id), date }).toString();
@@ -459,8 +463,11 @@ it('Both classroom monitoring actions accept phone taps and persist on the selec
   try {
     sqlite.prepare('UPDATE classes SET section_id = ? WHERE id IN (?, ?)').run(sectionId, fixture.testClassA.id, fixture.testClassB.id);
     sqlite.prepare('INSERT INTO section_head_assignments (section_id, user_id) VALUES (?, ?)').run(sectionId, fixture.classTeacher.id);
-    const login = await context.request.post(origin + '/api/auth/login', { data: fixture.adminUser });
-    assert.equal(login.status(), 200);
+    const login = await context.request.post(origin + '/api/auth/login', {
+      headers: { Origin: origin },
+      data: fixture.adminUser
+    });
+    assert.equal(login.status(), 200, await login.text());
     const headers = { Authorization: 'Bearer ' + (await login.json()).token };
     const periods = Array.from({ length: 9 }, (_, index) => ({
       periodNumber: index + 1, startTime: `${String(index + 7).padStart(2, '0')}:00`,

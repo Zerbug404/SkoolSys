@@ -2,7 +2,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import { setupIsolatedTestDb, teardownIsolatedTestDb, TestFixtureData } from './helpers/testDb.js';
+import { setupIsolatedTestDb, teardownIsolatedTestDb, createTestStaffLogin, TestFixtureData } from './helpers/testDb.js';
 import { startTestServer, TestServerInstance } from './helpers/testServer.js';
 import { db } from '../src/db/database.js';
 import { sanitizeFormulaInjection } from '../src/routes/admin.js';
@@ -56,11 +56,14 @@ describe('Phase 4: Teacher Management, Bulk Import, Role Management & Dashboard 
     // 3. Create a Section Head user for testing
     const salt = bcrypt.genSaltSync(10);
     const passHash = bcrypt.hashSync('SectionHead123', salt);
-    const shRes = db.prepare(`
-      INSERT INTO users (username, email, password_hash, full_name, role, is_active, token_version)
-      VALUES ('section_head_user', 'head@kcc.lk', ?, 'Section Head Senior', 'section_head', 1, 1)
-    `).run(passHash);
-    sectionHeadUserId = Number(shRes.lastInsertRowid);
+    sectionHeadUserId = createTestStaffLogin(db, {
+      username: 'section_head_user',
+      email: 'head@kcc.lk',
+      passwordHash: passHash,
+      fullName: 'Section Head Senior',
+      role: 'section_head',
+      staffCode: 'SH-TM-01'
+    }).staffId;
 
     // Create a Section
     const secRes = db.prepare(`
@@ -135,13 +138,12 @@ describe('Phase 4: Teacher Management, Bulk Import, Role Management & Dashboard 
     assert.ok(Array.isArray(data.teacher.recent_activity));
   });
 
-  it('3. Principal can create a new teacher with validation', async () => {
+  it('3. Principal can create a new credential-free staff teacher record with validation', async () => {
     const newTeacherPayload = {
       full_name: 'M. S. Mohamed Fahim',
-      username: 'fahim_teacher',
+      staff_id: 'FAHIM-01',
       email: 'fahim@kcc.lk',
       role: 'teacher',
-      password: 'TeacherPassword123',
       is_active: 1
     };
 
@@ -157,9 +159,20 @@ describe('Phase 4: Teacher Management, Bulk Import, Role Management & Dashboard 
     assert.equal(res.status, 201);
     const data = await res.json();
     assert.ok(data.success);
-    assert.equal(data.teacher.username, 'fahim_teacher');
+    assert.equal(data.teacher.staff_id, 'FAHIM-01');
     assert.equal(data.teacher.email, 'fahim@kcc.lk');
     assert.equal(data.teacher.role, 'teacher');
+    assert.equal(data.teacher.linked_accounts_count, 0);
+
+    // Must create ZERO user_accounts or legacy_credentials rows
+    const linkedCount = (db
+      .prepare('SELECT COUNT(*) as c FROM staff_account_links WHERE staff_id = ?')
+      .get(data.teacher.id) as { c: number }).c;
+    const legacyCount = (db
+      .prepare('SELECT COUNT(*) as c FROM legacy_credentials WHERE staff_id = ?')
+      .get(data.teacher.id) as { c: number }).c;
+    assert.equal(linkedCount, 0);
+    assert.equal(legacyCount, 0);
 
     // Verify audit log
     const auditRow = db.prepare(`
@@ -168,13 +181,12 @@ describe('Phase 4: Teacher Management, Bulk Import, Role Management & Dashboard 
     assert.ok(auditRow, 'Should create STAFF_CREATE audit event');
   });
 
-  it('4. Rejects duplicate username or email on teacher creation', async () => {
+  it('4. Rejects duplicate Staff ID on teacher creation', async () => {
     const duplicatePayload = {
       full_name: 'Duplicate Teacher',
-      username: 'fahim_teacher', // already created above
+      staff_id: 'FAHIM-01', // already created above
       email: 'fahim_unique@kcc.lk',
-      role: 'teacher',
-      password: 'TeacherPassword123'
+      role: 'teacher'
     };
 
     const res = await server.request('/api/admin/teachers', {
@@ -191,9 +203,18 @@ describe('Phase 4: Teacher Management, Bulk Import, Role Management & Dashboard 
     assert.match(data.error, /already exists/i);
   });
 
-  it('5. Principal can update teacher record and invalidate sessions via token_version', async () => {
-    const teacher = db.prepare("SELECT * FROM users WHERE username = 'fahim_teacher'").get() as any;
-    const initialVersion = teacher.token_version || 1;
+  it('5. Principal can update teacher record and invalidate linked account sessions via token_version', async () => {
+    const teacher = db.prepare("SELECT * FROM staff WHERE contact_email = 'fahim@kcc.lk'").get() as any;
+    const accRes = db
+      .prepare(
+        `INSERT INTO user_accounts (provider, provider_subject, email_snapshot, email_verified, display_name, status, token_version)
+         VALUES ('google', 'sub-fahim-test', 'fahim.personal@gmail.com', 1, 'Fahim Personal', 'active', 1)`
+      )
+      .run();
+    const accountId = Number(accRes.lastInsertRowid);
+    db.prepare(
+      `INSERT INTO staff_account_links (account_id, staff_id) VALUES (?, ?)`
+    ).run(accountId, teacher.id);
 
     const res = await server.request(`/api/admin/teachers/${teacher.id}`, {
       method: 'PUT',
@@ -214,12 +235,12 @@ describe('Phase 4: Teacher Management, Bulk Import, Role Management & Dashboard 
     assert.ok(data.success);
     assert.equal(data.teacher.full_name, 'M. S. Mohamed Fahim (Senior)');
 
-    const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(teacher.id) as any;
-    assert.equal(updatedUser.token_version, initialVersion + 1, 'token_version should increment');
+    const updatedAccount = db.prepare('SELECT token_version FROM user_accounts WHERE id = ?').get(accountId) as any;
+    assert.equal(updatedAccount.token_version, 2, 'linked user_account token_version should increment');
   });
 
   it('6. Principal can soft-delete / deactivate teacher', async () => {
-    const teacher = db.prepare("SELECT * FROM users WHERE username = 'fahim_teacher'").get() as any;
+    const teacher = db.prepare("SELECT * FROM staff WHERE contact_email = 'fahim_updated@kcc.lk'").get() as any;
 
     const res = await server.request(`/api/admin/teachers/${teacher.id}`, {
       method: 'DELETE',
@@ -227,7 +248,7 @@ describe('Phase 4: Teacher Management, Bulk Import, Role Management & Dashboard 
     });
 
     assert.equal(res.status, 200);
-    const updated = db.prepare('SELECT is_active FROM users WHERE id = ?').get(teacher.id) as any;
+    const updated = db.prepare('SELECT is_active FROM staff WHERE id = ?').get(teacher.id) as any;
     assert.equal(updated.is_active, 0, 'Teacher should be deactivated');
   });
 
@@ -292,7 +313,7 @@ describe('Phase 4: Teacher Management, Bulk Import, Role Management & Dashboard 
     assert.equal(data.invalidCount, 2, 'Should identify 2 invalid rows');
   });
 
-  it('11. CSV import in commit mode saves eligible records as inactive (is_active = 0) with secure placeholder hash', async () => {
+  it('11. CSV import in commit mode creates active credential-free staff records without user_accounts', async () => {
     const csvContent = [
       'full_name,staff_id,email,role',
       '"K. L. Fathima Nasreen","T101","nasreen@kcc.lk","class_teacher"',
@@ -316,18 +337,25 @@ describe('Phase 4: Teacher Management, Bulk Import, Role Management & Dashboard 
     assert.ok(data.success);
     assert.equal(data.importedCount, 2);
 
-    // Verify in database: is_active must be 0
-    const nasreen = db.prepare("SELECT * FROM users WHERE email = 'nasreen@kcc.lk'").get() as any;
-    assert.ok(nasreen, 'Imported teacher must exist in DB');
-    assert.equal(nasreen.is_active, 0, 'Imported teacher must be inactive by default');
-    assert.ok(nasreen.password_hash.startsWith('$2'), 'Must have secure bcrypt placeholder hash');
+    // Verify in database: staff record is active and credential-free (zero user_accounts/legacy_credentials)
+    const nasreen = db.prepare("SELECT * FROM staff WHERE contact_email = 'nasreen@kcc.lk'").get() as any;
+    assert.ok(nasreen, 'Imported teacher must exist in staff table');
+    assert.equal(nasreen.is_active, 1, 'Imported staff record is active in directory without granting login access');
+    assert.equal(
+      (db.prepare('SELECT COUNT(*) as c FROM staff_account_links WHERE staff_id = ?').get(nasreen.id) as any).c,
+      0
+    );
+    assert.equal(
+      (db.prepare('SELECT COUNT(*) as c FROM legacy_credentials WHERE staff_id = ?').get(nasreen.id) as any).c,
+      0
+    );
 
     // Verify audit log
     const audit = db.prepare("SELECT * FROM audit_logs WHERE action = 'STAFF_BULK_IMPORT'").get() as any;
     assert.ok(audit, 'Must create STAFF_BULK_IMPORT audit log');
   });
 
-  it('12. Inactive imported teacher cannot log in (returns 401)', async () => {
+  it('12. Unlinked imported teacher cannot log in (returns 401)', async () => {
     const loginRes = await server.request('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -337,7 +365,7 @@ describe('Phase 4: Teacher Management, Bulk Import, Role Management & Dashboard 
       })
     });
 
-    assert.equal(loginRes.status, 401, 'Inactive imported teacher must be rejected');
+    assert.equal(loginRes.status, 401, 'Unlinked imported teacher must be rejected');
   });
 
   // ==========================================
@@ -346,7 +374,7 @@ describe('Phase 4: Teacher Management, Bulk Import, Role Management & Dashboard 
 
   it('13. Principal can assign multiple Section Heads to a single section', async () => {
     // Create second teacher
-    const teacher2 = db.prepare("SELECT id FROM users WHERE email = 'nasreen@kcc.lk'").get() as any;
+    const teacher2 = db.prepare("SELECT id FROM staff WHERE contact_email = 'nasreen@kcc.lk'").get() as any;
 
     const res = await server.request(`/api/academic/sections/${sectionId}/heads`, {
       method: 'POST',
@@ -363,7 +391,7 @@ describe('Phase 4: Teacher Management, Bulk Import, Role Management & Dashboard 
   });
 
   it('14. Principal can assign multiple class teachers to a single class', async () => {
-    const teacher2 = db.prepare("SELECT id FROM users WHERE email = 'nasreen@kcc.lk'").get() as any;
+    const teacher2 = db.prepare("SELECT id FROM staff WHERE contact_email = 'nasreen@kcc.lk'").get() as any;
 
     const res = await server.request(`/api/academic/classes/${classAId}/teachers`, {
       method: 'POST',

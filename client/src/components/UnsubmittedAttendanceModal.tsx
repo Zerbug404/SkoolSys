@@ -58,22 +58,22 @@ export const UnsubmittedAttendanceModal: React.FC<UnsubmittedAttendanceModalProp
                 width: '42px',
                 height: '42px',
                 borderRadius: '12px',
-                background: canSubmitFinal ? '#eff6ff' : '#fffbeb',
-                border: `1px solid ${canSubmitFinal ? '#bfdbfe' : '#fde68a'}`,
+                background: canSubmitFinal ? 'var(--primary-light)' : 'var(--late-bg)',
+                border: `1px solid ${canSubmitFinal ? 'var(--primary-border)' : 'var(--late-border)'}`,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: canSubmitFinal ? '#2563eb' : '#d97706',
+                color: canSubmitFinal ? 'var(--primary)' : 'var(--late)',
                 flexShrink: 0
               }}
             >
               {canSubmitFinal ? <CheckCircle2 size={22} /> : <AlertTriangle size={22} />}
             </div>
             <div>
-              <h3 className="msa-modal-title" style={{ fontSize: '1.1rem', fontWeight: 800, margin: 0, color: '#0f172a' }}>
+              <h3 className="msa-modal-title" style={{ fontSize: '1.1rem', fontWeight: 800, margin: 0, color: 'var(--text-main)' }}>
                 {canSubmitFinal ? 'Submit Final Register?' : 'Attendance Incomplete'}
               </h3>
-              <p className="msa-modal-subtitle" style={{ margin: '3px 0 0 0', fontSize: '0.82rem', color: '#64748b', fontWeight: 500 }}>
+              <p className="msa-modal-subtitle" style={{ margin: '3px 0 0 0', fontSize: '0.82rem', color: 'var(--text-muted)', fontWeight: 500 }}>
                 {classTitle} {formattedDate ? `• ${formattedDate}` : ''}
               </p>
             </div>
@@ -91,7 +91,7 @@ export const UnsubmittedAttendanceModal: React.FC<UnsubmittedAttendanceModalProp
         </div>
 
         {/* Minimalist Summary Text */}
-        <div style={{ margin: '10px 0 16px 0', fontSize: '0.875rem', color: '#475569', lineHeight: 1.5 }}>
+        <div style={{ margin: '10px 0 16px 0', fontSize: '0.875rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
           {canSubmitFinal ? (
             <span>All <strong>{counts.total} students</strong> have been marked. Would you like to submit the finalized register before leaving?</span>
           ) : (
@@ -126,7 +126,7 @@ export const UnsubmittedAttendanceModal: React.FC<UnsubmittedAttendanceModalProp
                 onClick={onSaveDraftAndLeave}
                 loading={saving}
                 fullWidth
-                style={{ fontWeight: 600, height: '40px', color: '#334155' }}
+                style={{ fontWeight: 600, height: '40px' }}
               >
                 Save Draft & Leave
               </Button>

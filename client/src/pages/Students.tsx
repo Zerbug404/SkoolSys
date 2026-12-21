@@ -349,7 +349,7 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
               <Text size="xs" fw={700} c="dimmed" tt="uppercase" lts="0.04em">
                 Total Enrolled
               </Text>
-              <Text size="xl" fw={800} c="slate.9" style={{ fontSize: '1.65rem', lineHeight: 1.1 }}>
+              <Text size="xl" fw={800} c="var(--text-main)" style={{ fontSize: '1.65rem', lineHeight: 1.1 }}>
                 {metrics.total}
               </Text>
             </Stack>
@@ -405,7 +405,7 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
               <Text size="xs" fw={700} c="dimmed" tt="uppercase" lts="0.04em">
                 Gender Breakdown
               </Text>
-              <Text size="xl" fw={800} c="slate.9" style={{ fontSize: '1.65rem', lineHeight: 1.1 }}>
+              <Text size="xl" fw={800} c="var(--text-main)" style={{ fontSize: '1.65rem', lineHeight: 1.1 }}>
                 {metrics.male}M <Text component="span" size="sm" c="dimmed" fw={600}>/ {metrics.female}F</Text>
               </Text>
             </Stack>
@@ -678,7 +678,7 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
                     </td>
 
                     <td>
-                      <Text size="sm" c="slate.7">
+                      <Text size="sm" c="dimmed">
                         {st.gender}
                       </Text>
                     </td>

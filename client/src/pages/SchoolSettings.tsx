@@ -688,7 +688,7 @@ export const SchoolSettings: React.FC<SchoolSettingsProps> = ({ user, onNavigate
                     }}
                   >
                     <div>
-                      <Text fw={700} size="md" c="#0f172a">
+                      <Text fw={700} size="md" c="var(--text-main)">
                         Institutional Profile & Official Registration
                       </Text>
                     </div>
@@ -762,8 +762,8 @@ export const SchoolSettings: React.FC<SchoolSettingsProps> = ({ user, onNavigate
                   {/* Section A: Institutional Identity */}
                   <div>
                     <Group gap="xs" mb="md">
-                      <School size={17} color="#334155" />
-                      <Text fw={700} size="sm" c="#1e293b">
+                      <School size={17} color="var(--text-muted)" />
+                      <Text fw={700} size="sm" c="var(--text-main)">
                         Institutional Identity
                       </Text>
                     </Group>
@@ -822,8 +822,8 @@ export const SchoolSettings: React.FC<SchoolSettingsProps> = ({ user, onNavigate
                   {/* Section B: Location & Educational Region */}
                   <div>
                     <Group gap="xs" mb="md">
-                      <MapPin size={17} color="#334155" />
-                      <Text fw={700} size="sm" c="#1e293b">
+                      <MapPin size={17} color="var(--text-muted)" />
+                      <Text fw={700} size="sm" c="var(--text-main)">
                         Physical Location & Educational Administration
                       </Text>
                     </Group>
@@ -909,8 +909,8 @@ export const SchoolSettings: React.FC<SchoolSettingsProps> = ({ user, onNavigate
                   {/* Section C: Leadership & Official Communications */}
                   <div>
                     <Group gap="xs" mb="md">
-                      <UserCheck size={17} color="#334155" />
-                      <Text fw={700} size="sm" c="#1e293b">
+                      <UserCheck size={17} color="var(--text-muted)" />
+                      <Text fw={700} size="sm" c="var(--text-main)">
                         Leadership & Official Communications
                       </Text>
                     </Group>
@@ -960,8 +960,8 @@ export const SchoolSettings: React.FC<SchoolSettingsProps> = ({ user, onNavigate
                   {/* Section D: Academic Structure */}
                   <div>
                     <Group gap="xs" mb="md">
-                      <Layers size={17} color="#334155" />
-                      <Text fw={700} size="sm" c="#1e293b">
+                      <Layers size={17} color="var(--text-muted)" />
+                      <Text fw={700} size="sm" c="var(--text-main)">
                         Academic Structure & Student Demographics
                       </Text>
                     </Group>
@@ -1223,9 +1223,9 @@ export const SchoolSettings: React.FC<SchoolSettingsProps> = ({ user, onNavigate
                             alignItems: 'center',
                             backgroundColor:
                               period.is_active === 0
-                                ? 'var(--bg-muted, #f8fafc)'
+                                ? 'var(--bg-subtle, #f8fafc)'
                                 : isInvalidTime
-                                ? '#fef2f2'
+                                ? 'var(--absent-bg, #fef2f2)'
                                 : 'var(--bg-surface, #ffffff)',
                             opacity: period.is_active === 0 ? 0.65 : 1
                           }}

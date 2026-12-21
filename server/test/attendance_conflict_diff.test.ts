@@ -438,8 +438,8 @@ describe('PR-004R/S: Conflict Diff Calculation, Error Classification & Expiry Te
     try {
       runMigration004(db);
 
-      // Deactivate teacher user account
-      db.prepare('UPDATE users SET is_active = 0 WHERE id = ?').run(fixture.classTeacher.id);
+      // Deactivate teacher staff record
+      db.prepare('UPDATE staff SET is_active = 0 WHERE id = ?').run(fixture.classTeacher.id);
 
       const payload = {
         classId: fixture.testClassA.id,

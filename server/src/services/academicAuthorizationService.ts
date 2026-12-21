@@ -38,19 +38,19 @@ export function doesBandCoverGrade(band: GradeBand, grade: number): boolean {
 
 /**
  * Retrieves all active academic staff authorizations for a user.
- * Transactionally asserts that the underlying user account is active in users table.
+ * Transactionally asserts that the underlying staff record is active in `staff` table.
  */
 export function getActiveStaffAuthorizations(userId: number, academicYearId?: number): AcademicStaffAuthorization[] {
-  // 1. Live active account check on EVERY invocation
-  const user = db.prepare('SELECT id, is_active FROM users WHERE id = ?').get(userId) as { id: number; is_active: number } | undefined;
+  // 1. Live active staff check on EVERY invocation
+  const user = db.prepare('SELECT id, is_active FROM staff WHERE id = ?').get(userId) as { id: number; is_active: number } | undefined;
   if (!user || user.is_active !== 1) {
     return [];
   }
 
   let query = `
-    SELECT asa.*, u.full_name as user_full_name, u.email as user_email, ay.name as academic_year_name
+    SELECT asa.*, u.full_name as user_full_name, u.contact_email as user_email, ay.name as academic_year_name
     FROM academic_staff_authorizations asa
-    JOIN users u ON asa.user_id = u.id
+    JOIN staff u ON asa.user_id = u.id
     JOIN academic_years ay ON asa.academic_year_id = ay.id
     WHERE asa.user_id = ? AND asa.is_active = 1 AND u.is_active = 1
   `;
@@ -96,8 +96,8 @@ export function grantAcademicAuthorization(params: {
 }): { success: boolean; id: number } {
   const { userId, academicYearId, authRole, gradeBand, grantedByUserId } = params;
 
-  // Validate target user exists and is active
-  const targetUser = db.prepare('SELECT id, is_active FROM users WHERE id = ?').get(userId) as { id: number; is_active: number } | undefined;
+  // Validate target staff exists and is active
+  const targetUser = db.prepare('SELECT id, is_active FROM staff WHERE id = ?').get(userId) as { id: number; is_active: number } | undefined;
   if (!targetUser) {
     throw new Error('Target user does not exist.');
   }
@@ -111,8 +111,8 @@ export function grantAcademicAuthorization(params: {
     throw new Error('Academic year does not exist.');
   }
 
-  // Validate granter user exists and is active
-  const granter = db.prepare('SELECT id, role, is_active FROM users WHERE id = ?').get(grantedByUserId) as { id: number; role: string; is_active: number } | undefined;
+  // Validate granter staff exists and is active
+  const granter = db.prepare('SELECT id, role, is_active FROM staff WHERE id = ?').get(grantedByUserId) as { id: number; role: string; is_active: number } | undefined;
   if (!granter || granter.is_active !== 1) {
     throw new Error('Granter user is not authorized or account is inactive.');
   }

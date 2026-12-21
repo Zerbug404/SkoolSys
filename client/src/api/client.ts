@@ -1,10 +1,58 @@
-// Centralized API client with auth token management
+// Centralized API client with auth token, session type & bounded offline tracking
 
 const TOKEN_KEY = 'skoolsys_token';
 const USER_KEY = 'skoolsys_user';
+const SESSION_TYPE_KEY = 'skoolsys_session_type';
+const ACCESS_STATE_KEY = 'skoolsys_access_state';
+const LAST_ONLINE_CHECK_KEY = 'skoolsys_last_online_verified_at';
+const DEFAULT_OFFLINE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 export function getAuthToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
+}
+
+export function getSessionType(): 'school' | 'restricted' | null {
+  if (!getAuthToken()) return null;
+  const raw = localStorage.getItem(SESSION_TYPE_KEY);
+  if (raw === 'restricted') return 'restricted';
+  if (raw === 'school') return 'school';
+  return localStorage.getItem(USER_KEY) ? 'school' : null;
+}
+
+export function getAccessState(): any | null {
+  if (!getAuthToken()) return null;
+  const raw = localStorage.getItem(ACCESS_STATE_KEY);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+export function setAccessState(access: any) {
+  localStorage.setItem(ACCESS_STATE_KEY, JSON.stringify(access));
+}
+
+export function getLastOnlineVerifiedAt(): number | null {
+  const raw = localStorage.getItem(LAST_ONLINE_CHECK_KEY);
+  if (!raw) return null;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function markOnlineSessionVerified(): void {
+  localStorage.setItem(LAST_ONLINE_CHECK_KEY, String(Date.now()));
+}
+
+export function isOfflineSessionWithinValidity(maxAgeMs: number = DEFAULT_OFFLINE_MAX_AGE_MS): boolean {
+  const token = getAuthToken();
+  if (!token) return false;
+  const exp = getAuthTokenExpiry(token);
+  if (exp !== null && exp <= Date.now()) return false;
+  const lastVerified = getLastOnlineVerifiedAt();
+  if (lastVerified === null) return false;
+  return Date.now() - lastVerified <= maxAgeMs;
 }
 
 // Expiration also applies to an offline view. The API verifies the token on network requests.
@@ -22,15 +70,33 @@ export function getAuthTokenExpiry(token: string | null): number | null {
 export function setAuthSession(token: string, user: any) {
   localStorage.setItem(TOKEN_KEY, token);
   localStorage.setItem(USER_KEY, JSON.stringify(user));
+  localStorage.setItem(SESSION_TYPE_KEY, 'school');
+  localStorage.removeItem(ACCESS_STATE_KEY);
+  markOnlineSessionVerified();
+}
+
+export function setRestrictedSession(token: string, access: any) {
+  localStorage.setItem(TOKEN_KEY, token);
+  localStorage.removeItem(USER_KEY);
+  localStorage.setItem(SESSION_TYPE_KEY, 'restricted');
+  localStorage.setItem(ACCESS_STATE_KEY, JSON.stringify(access));
 }
 
 export function clearAuthSession() {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(USER_KEY);
+  localStorage.removeItem(SESSION_TYPE_KEY);
+  localStorage.removeItem(ACCESS_STATE_KEY);
+  localStorage.removeItem(LAST_ONLINE_CHECK_KEY);
 }
 
 export function isAuthStorageEvent(event: StorageEvent): boolean {
-  return event.key === null || event.key === TOKEN_KEY || event.key === USER_KEY;
+  return (
+    event.key === null ||
+    event.key === TOKEN_KEY ||
+    event.key === USER_KEY ||
+    event.key === SESSION_TYPE_KEY
+  );
 }
 
 export function invalidateAuthSession(token: string | null) {
@@ -40,7 +106,7 @@ export function invalidateAuthSession(token: string | null) {
 }
 
 export function getCurrentUser(): any | null {
-  if (!getAuthToken()) return null;
+  if (!getAuthToken() || getSessionType() === 'restricted') return null;
   const raw = localStorage.getItem(USER_KEY);
   if (!raw) return null;
   try {
@@ -87,6 +153,7 @@ export async function apiFetch<T = any>(endpoint: string, options: RequestInit =
   if (response.status === 401) {
     const isCredentialCheckEndpoint =
       endpoint.startsWith('/api/auth/login') ||
+      endpoint.startsWith('/api/auth/google') ||
       endpoint.startsWith('/api/auth/register') ||
       endpoint.startsWith('/api/auth/change-password') ||
       endpoint.startsWith('/api/auth/email') ||
@@ -101,6 +168,10 @@ export async function apiFetch<T = any>(endpoint: string, options: RequestInit =
     );
   }
 
+  if (response.status === 403 && ['ACCOUNT_REVOKED', 'USER_DEACTIVATED', 'STAFF_QUARANTINED'].includes(data.code)) {
+    invalidateAuthSession(token);
+  }
+
   if (!response.ok) {
     const errorMsg = data.detail || data.error || `Request failed with status ${response.status}`;
     const errorCode = data.code || `HTTP_${response.status}`;
@@ -112,7 +183,28 @@ export async function apiFetch<T = any>(endpoint: string, options: RequestInit =
 
 // API methods
 export const api = {
-  // Auth & Self-Registration
+  // Auth & Google Sign-In
+  getAuthConfig: () => apiFetch('/api/auth/config'),
+  getGoogleChallenge: () =>
+    apiFetch('/api/auth/google/challenge', {
+      credentials: 'include'
+    }),
+  loginWithGoogle: (credential: string) =>
+    apiFetch('/api/auth/google', {
+      method: 'POST',
+      credentials: 'include',
+      body: JSON.stringify({ credential })
+    }),
+  getAccessStatus: () => apiFetch('/api/auth/access'),
+  submitAccessRequest: (payload: { fullName: string; staffReference?: string }) =>
+    apiFetch('/api/auth/access-requests', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  activateGoogleSession: () =>
+    apiFetch('/api/auth/activate', {
+      method: 'POST'
+    }),
   login: (identifier: string, password: string) =>
     apiFetch('/api/auth/login', {
       method: 'POST',
@@ -144,7 +236,7 @@ export const api = {
       body: JSON.stringify(payload)
     }),
   getMe: () => apiFetch('/api/auth/me'),
-  logout: (signal: AbortSignal) => apiFetch('/api/auth/logout', { method: 'POST', signal }),
+  logout: (signal?: AbortSignal) => apiFetch('/api/auth/logout', { method: 'POST', signal }),
   updateMyProfile: (payload: {
     full_name?: string;
     email?: string;
@@ -229,7 +321,7 @@ export const api = {
   getMonthlyAttendanceReport: (classId: number, year: number, month: number) =>
     apiFetch(`/api/attendance/reports/monthly?classId=${classId}&year=${year}&month=${month}`),
 
-  // Sections & School Structure (Phase 1)
+  // Sections & School Structure
   getSections: () => apiFetch('/api/academic/sections'),
   getSection: (id: number) => apiFetch(`/api/academic/sections/${id}`),
   createSection: (payload: any) =>
@@ -252,6 +344,47 @@ export const api = {
     apiFetch(`/api/academic/classes/${classId}/teachers`, { method: 'POST', body: JSON.stringify({ teacherId }) }),
   removeClassTeacher: (classId: number, teacherId: number) =>
     apiFetch(`/api/academic/classes/${classId}/teachers/${teacherId}`, { method: 'DELETE' }),
+
+  // User Management: Access Requests & Account Linking
+  getAccessRequests: (params: { status?: string; search?: string } = {}) => {
+    const query = new URLSearchParams();
+    if (params.status) query.set('status', params.status);
+    if (params.search) query.set('search', params.search);
+    const qs = query.toString() ? `?${query.toString()}` : '';
+    return apiFetch(`/api/admin/access-requests${qs}`);
+  },
+  approveAccessRequest: (
+    id: number,
+    payload: { staffId: number; mode: 'add' | 'replace'; oldLinkId?: number; internalNotes?: string }
+  ) =>
+    apiFetch(`/api/admin/access-requests/${id}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  rejectAccessRequest: (id: number, payload: { reason: string; internalNotes?: string }) =>
+    apiFetch(`/api/admin/access-requests/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  getUserAccounts: (params: { status?: string; provider?: string; staffId?: number; search?: string } = {}) => {
+    const query = new URLSearchParams();
+    if (params.status) query.set('status', params.status);
+    if (params.provider) query.set('provider', params.provider);
+    if (params.staffId) query.set('staffId', String(params.staffId));
+    if (params.search) query.set('search', params.search);
+    const qs = query.toString() ? `?${query.toString()}` : '';
+    return apiFetch(`/api/admin/user-accounts${qs}`);
+  },
+  revokeUserAccount: (id: number, reason: string) =>
+    apiFetch(`/api/admin/user-accounts/${id}/revoke`, {
+      method: 'POST',
+      body: JSON.stringify({ reason })
+    }),
+  restoreUserAccount: (id: number, reason: string) =>
+    apiFetch(`/api/admin/user-accounts/${id}/restore`, {
+      method: 'POST',
+      body: JSON.stringify({ reason })
+    }),
 
   // Admin & User Role Management
   getUsers: (params: { search?: string; role?: string; account_status?: string } = {}) => {
@@ -299,7 +432,7 @@ export const api = {
   resetSeed: () =>
     apiFetch('/api/admin/reset-seed', { method: 'POST' }),
 
-  // Classroom Status Tracking (Phase 2)
+  // Classroom Status Tracking
   getClassroomStatusContext: (date?: string, period?: number) => {
     const params = new URLSearchParams();
     if (date) params.set('date', date);
@@ -392,7 +525,7 @@ export const api = {
     };
   },
 
-  // Staff & Faculty Directory (Central Verified Staff Database)
+  // Staff Directory (Roster & Assignments)
   getTeachers: (params: { search?: string; role?: string; status?: string; sectionId?: string | number } = {}) => {
     const query = new URLSearchParams();
     if (params.search) query.set('search', params.search);
@@ -434,8 +567,6 @@ export const api = {
     apiFetch(`/api/admin/staff/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   updateStaff: (id: number, payload: any) =>
     apiFetch(`/api/admin/staff/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
-  resetStaffPassword: (id: number) =>
-    apiFetch(`/api/admin/staff/${id}/reset-password`, { method: 'POST' }),
   deleteTeacher: (id: number) =>
     apiFetch(`/api/admin/staff/${id}`, { method: 'DELETE' }),
   deleteStaff: (id: number) =>
@@ -447,7 +578,7 @@ export const api = {
   importStaffCsv: (payload: { csvData: string; mode?: 'preview' | 'commit' }) =>
     apiFetch('/api/admin/staff/import', { method: 'POST', body: JSON.stringify(payload) }),
 
-  // Dashboard Scoped Summary (Phase 4)
+  // Dashboard Scoped Summary
   getDashboardSummary: (date?: string) =>
     apiFetch(`/api/academic/dashboard-summary${date ? `?date=${date}` : ''}`),
 
@@ -523,6 +654,21 @@ export const api = {
   }) =>
     apiFetch('/api/admin/settings/calendar/import', {
       method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+
+  // Academic Period (Start Date - End Date)
+  getAcademicPeriods: () => apiFetch('/api/admin/settings/academic-period'),
+  saveAcademicPeriod: (payload: {
+    id?: number | null;
+    name?: string;
+    start_date: string;
+    end_date: string;
+    confirmOutOfBoundsAttendance?: boolean;
+    adjustTermsToFit?: boolean;
+  }) =>
+    apiFetch('/api/admin/settings/academic-period', {
+      method: 'PUT',
       body: JSON.stringify(payload)
     })
 };

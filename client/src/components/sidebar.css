@@ -13,6 +13,7 @@
   position: sticky;
   top: 0;
   height: 100vh;
+  height: 100dvh;
   z-index: 40;
   transition: width var(--transition-normal), transform var(--transition-normal);
   user-select: none;
@@ -502,18 +503,18 @@
   to { opacity: 1; }
 }
 
-/* Tablet (< 1024px) & Mobile Adaptations */
+/* Tablet (<= 1024px) & Mobile Drawer Adaptations */
 @media (max-width: 1024px) {
   .sidebar-collapse-toggle {
     display: none;
   }
-}
 
-@media (max-width: 768px) {
   .sidebar {
     position: fixed;
+    top: 0;
+    left: 0;
     transform: translateX(-100%);
-    width: 280px;
+    width: min(280px, 84vw);
     box-shadow: var(--shadow-xl);
     z-index: 1100; /* Must sit above mobile bottom bar (z-index: 1000) */
   }
@@ -523,7 +524,7 @@
   }
 
   .sidebar--collapsed {
-    width: 280px;
+    width: min(280px, 84vw);
   }
 
   .sidebar--collapsed .brand-info,
@@ -536,15 +537,15 @@
 
   .sidebar--collapsed .sidebar-header {
     flex-direction: row;
-    padding: 1.15rem 1.15rem;
+    padding: 1.05rem 1.1rem;
     justify-content: space-between;
   }
 
   .sidebar--collapsed .nav-item {
     width: 100%;
     height: auto;
-    min-height: 48px;
-    padding: 0.75rem 0.9rem;
+    min-height: 46px;
+    padding: 0.7rem 0.9rem;
     justify-content: flex-start;
   }
 

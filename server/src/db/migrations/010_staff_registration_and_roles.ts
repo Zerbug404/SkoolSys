@@ -46,6 +46,19 @@ function deriveSafeStaffId(username: string, userId: number, usedIds: Set<string
  * 4. Creates `assignment_history` audit table to track role and access changes.
  */
 export function runMigration010(db: DatabaseSync): Migration010Result {
+  const hasStaffTable =
+    Number(
+      (
+        db
+          .prepare("SELECT COUNT(*) as cnt FROM sqlite_master WHERE type = 'table' AND name = 'staff'")
+          .get() as { cnt: number }
+      )?.cnt || 0
+    ) > 0;
+  if (hasStaffTable) {
+    const versionRow = db.prepare('PRAGMA user_version;').get() as { user_version: number };
+    return { applied: false, version: Number(versionRow?.user_version || 11) };
+  }
+
   const versionRow = db.prepare('PRAGMA user_version;').get() as { user_version: number };
   const currentVersion = Number(versionRow?.user_version || 0);
 

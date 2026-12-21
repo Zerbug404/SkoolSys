@@ -2,7 +2,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import { setupIsolatedTestDb, teardownIsolatedTestDb, TestFixtureData } from './helpers/testDb.js';
+import { setupIsolatedTestDb, teardownIsolatedTestDb, createTestStaffLogin, TestFixtureData } from './helpers/testDb.js';
 import { startTestServer, TestServerInstance } from './helpers/testServer.js';
 import { db, closeDatabase } from '../src/db/database.js';
 
@@ -66,32 +66,47 @@ describe('Full RBAC, Logic & Cross-Role Functionality Audit', () => {
 
     const pass = 'RbacAuditPass123!';
     const passHash = bcrypt.hashSync(pass, 8);
-    const insUser = db.prepare(`
-      INSERT INTO users (username, email, password_hash, full_name, role, is_active, account_status)
-      VALUES (?, ?, ?, ?, ?, 1, 'verified')
-    `);
 
-    sectionHeadId = Number(
-      insUser.run('audit_sh_1', 'audit_sh_1@test.local', passHash, 'Audit Section Head', 'section_head').lastInsertRowid
-    );
-    directClassTeacherId = Number(
-      insUser.run('audit_ct_direct', 'audit_ct_direct@test.local', passHash, 'Direct Class Teacher', 'teacher').lastInsertRowid
-    );
-    sec2TeacherId = Number(
-      insUser.run('audit_t_sec2', 'audit_t_sec2@test.local', passHash, 'Section 2 Teacher', 'teacher').lastInsertRowid
-    );
-    unassignedTeacherId = Number(
-      insUser.run('audit_t_unassigned', 'audit_t_unassigned@test.local', passHash, 'Unassigned Teacher', 'teacher').lastInsertRowid
-    );
-
-    const insProfile = db.prepare(`
-      INSERT INTO staff_profiles (user_id, staff_id, phone_number, description)
-      VALUES (?, ?, ?, ?)
-    `);
-    insProfile.run(sectionHeadId, 'AUDIT-SH-01', '0771000001', 'Heads Section 1');
-    insProfile.run(directClassTeacherId, 'AUDIT-CT-01', '0771000002', 'Homeroom via class_teacher_id');
-    insProfile.run(sec2TeacherId, 'AUDIT-T2-01', '0771000003', 'Section 2 homeroom');
-    insProfile.run(unassignedTeacherId, 'AUDIT-TU-01', '0771000004', 'Unassigned staff');
+    sectionHeadId = createTestStaffLogin(db, {
+      username: 'audit_sh_1',
+      email: 'audit_sh_1@test.local',
+      passwordHash: passHash,
+      fullName: 'Audit Section Head',
+      role: 'section_head',
+      staffCode: 'AUDIT-SH-01',
+      phone: '0771000001',
+      description: 'Heads Section 1'
+    }).staffId;
+    directClassTeacherId = createTestStaffLogin(db, {
+      username: 'audit_ct_direct',
+      email: 'audit_ct_direct@test.local',
+      passwordHash: passHash,
+      fullName: 'Direct Class Teacher',
+      role: 'teacher',
+      staffCode: 'AUDIT-CT-01',
+      phone: '0771000002',
+      description: 'Homeroom via class_teacher_id'
+    }).staffId;
+    sec2TeacherId = createTestStaffLogin(db, {
+      username: 'audit_t_sec2',
+      email: 'audit_t_sec2@test.local',
+      passwordHash: passHash,
+      fullName: 'Section 2 Teacher',
+      role: 'teacher',
+      staffCode: 'AUDIT-T2-01',
+      phone: '0771000003',
+      description: 'Section 2 homeroom'
+    }).staffId;
+    unassignedTeacherId = createTestStaffLogin(db, {
+      username: 'audit_t_unassigned',
+      email: 'audit_t_unassigned@test.local',
+      passwordHash: passHash,
+      fullName: 'Unassigned Teacher',
+      role: 'teacher',
+      staffCode: 'AUDIT-TU-01',
+      phone: '0771000004',
+      description: 'Unassigned staff'
+    }).staffId;
 
     // Sections
     section1Id = Number(
@@ -165,12 +180,20 @@ describe('Full RBAC, Logic & Cross-Role Functionality Audit', () => {
     });
     assert.equal(adminCreateAdmin.status, 403);
 
-    // Admin cannot reset Super Admin password or suspend Super Admin
+    // Admin cannot modify or suspend Super Admin
+    const adminEditSuper = await server.request(`/api/admin/users/${fixtures.superAdminUser.id}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_active: 0 })
+    });
+    assert.equal(adminEditSuper.status, 403);
+
+    // Password reset endpoint is retired (410) even for admins
     const adminResetSuper = await server.request(`/api/admin/users/${fixtures.superAdminUser.id}/reset-password`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${adminToken}` }
     });
-    assert.equal(adminResetSuper.status, 403);
+    assert.equal(adminResetSuper.status, 410);
 
     // Section Head & Teacher cannot hit /api/admin/* or /api/settings/* write endpoints
     for (const token of [sectionHeadToken, directClassTeacherToken, unassignedTeacherToken]) {
@@ -446,11 +469,16 @@ describe('Full RBAC, Logic & Cross-Role Functionality Audit', () => {
   });
 
   it('06. Dashboard summary returns pendingRegistrationsCount only for admin and super_admin', async () => {
-    const regPassHash = bcrypt.hashSync('PendingRegPass123!', 8);
+    const pendingAccId = Number(
+      db.prepare(`
+        INSERT INTO user_accounts (provider, provider_subject, email_snapshot, email_verified, display_name, status)
+        VALUES ('google', 'pending-audit-sub', 'pending_reg_audit@test.local', 1, 'Pending Audit Applicant', 'pending_approval')
+      `).run().lastInsertRowid
+    );
     db.prepare(`
-      INSERT INTO users (username, email, password_hash, full_name, role, is_active, account_status)
-      VALUES ('pending_reg_audit', 'pending_reg_audit@test.local', ?, 'Pending Audit Applicant', 'teacher', 0, 'pending_verification')
-    `).run(regPassHash);
+      INSERT INTO access_requests (account_id, submitted_full_name, submitted_staff_ref, status)
+      VALUES (?, 'Pending Audit Applicant', 'AUD-REQ-1', 'pending')
+    `).run(pendingAccId);
 
     const adminDash = await (await server.request(`/api/academic/dashboard-summary?date=${todayDate}`, {
       headers: { Authorization: `Bearer ${adminToken}` }

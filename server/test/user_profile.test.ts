@@ -171,7 +171,7 @@ describe('Staff User Profile, Meta Dates, Email & Password Security Tests', () =
     assert.equal(wrongPassRes.status, 400);
 
     // Duplicate email -> 409
-    const adminRow = db.prepare('SELECT email FROM users WHERE id = ?').get(fixtures.adminUser.id) as { email: string };
+    const adminRow = db.prepare('SELECT contact_email as email FROM staff WHERE id = ?').get(fixtures.adminUser.id) as { email: string };
     const dupRes = await server.request('/api/auth/email', {
       method: 'PUT',
       headers: {

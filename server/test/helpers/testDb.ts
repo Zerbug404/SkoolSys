@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs';
 import bcrypt from 'bcryptjs';
+import { runMigration011 } from '../../src/db/migrations/011_google_auth_and_staff_linking.js';
 
 export interface TestFixtureData {
   dbPath: string;
@@ -22,7 +23,7 @@ export interface TestFixtureData {
  * Creates an isolated, synthetic SQLite database strictly in a temporary folder.
  * NEVER accesses or modifies any existing production or development database.
  */
-export function setupIsolatedTestDb(): TestFixtureData {
+export function setupIsolatedTestDb(options?: { schemaVersion?: 10 | 11 }): TestFixtureData {
   const tempDir = os.tmpdir();
   const dbName = `skoolsys_test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.db`;
   const dbPath = path.join(tempDir, dbName);
@@ -468,6 +469,10 @@ export function setupIsolatedTestDb(): TestFixtureData {
     PRAGMA user_version = 10;
   `);
 
+  if (options?.schemaVersion !== 10) {
+    runMigration011(testDb);
+  }
+
   testDb.close();
 
   return {
@@ -482,6 +487,99 @@ export function setupIsolatedTestDb(): TestFixtureData {
     testSubjectMath: { id: subjectId, code: 'MATH-TEST', name: 'Mathematics Test' },
     studentA: { id: stuAId, admissionNo: 'SYNTH-001', name: 'Synthetic Student Alpha', classId: classAId },
     studentB: { id: stuBId, admissionNo: 'SYNTH-002', name: 'Synthetic Student Beta', classId: classBId }
+  };
+}
+
+export function createTestStaffLogin(
+  targetDb: DatabaseSync,
+  opts: {
+    username: string;
+    email?: string | null;
+    passwordHash?: string;
+    fullName: string;
+    role: string;
+    isActive?: number;
+    isQuarantined?: number;
+    staffCode?: string | null;
+    phone?: string | null;
+    description?: string | null;
+    mustChangePassword?: number;
+    tokenVersion?: number;
+    skipAccount?: boolean;
+  }
+): { staffId: number; accountId: number | null; linkId: number | null } {
+  const cleanEmail = opts.email ? String(opts.email).trim().toLowerCase() : null;
+  const staffRes = targetDb
+    .prepare(
+      `INSERT INTO staff (full_name, role, is_active, contact_email, is_quarantined)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+    .run(
+      opts.fullName,
+      opts.role,
+      opts.isActive ?? 1,
+      cleanEmail,
+      opts.isQuarantined ?? 0
+    );
+  const staffId = Number(staffRes.lastInsertRowid);
+
+  if (opts.staffCode || opts.phone || opts.description) {
+    targetDb
+      .prepare(
+        `INSERT INTO staff_profiles (user_id, staff_id, phone_number, description)
+         VALUES (?, ?, ?, ?)`
+      )
+      .run(
+        staffId,
+        (opts.staffCode || opts.username).toUpperCase(),
+        opts.phone ?? null,
+        opts.description ?? null
+      );
+  }
+
+  if (opts.skipAccount || !opts.passwordHash) {
+    return { staffId, accountId: null, linkId: null };
+  }
+
+  const accRes = targetDb
+    .prepare(
+      `INSERT INTO user_accounts (provider, provider_subject, email_snapshot, email_verified, display_name, status, token_version)
+       VALUES ('legacy', ?, ?, ?, ?, 'active', ?)`
+    )
+    .run(
+      `legacy:${staffId}`,
+      cleanEmail,
+      cleanEmail ? 1 : 0,
+      opts.fullName,
+      opts.tokenVersion ?? 1
+    );
+  const accountId = Number(accRes.lastInsertRowid);
+
+  targetDb
+    .prepare(
+      `INSERT INTO legacy_credentials (account_id, staff_id, username, email, password_hash, must_change_password, is_enabled)
+       VALUES (?, ?, ?, ?, ?, ?, 1)`
+    )
+    .run(
+      accountId,
+      staffId,
+      opts.username.toLowerCase(),
+      cleanEmail,
+      opts.passwordHash,
+      opts.mustChangePassword ?? 0
+    );
+
+  const linkRes = targetDb
+    .prepare(
+      `INSERT INTO staff_account_links (account_id, staff_id, linked_at)
+       VALUES (?, ?, datetime('now'))`
+    )
+    .run(accountId, staffId);
+
+  return {
+    staffId,
+    accountId,
+    linkId: Number(linkRes.lastInsertRowid)
   };
 }
 

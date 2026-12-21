@@ -397,6 +397,7 @@
 
   .students-header-actions .btn {
     flex: 1 1 calc(50% - 0.5rem);
+    min-height: 44px;
   }
 
   .students-filter-row {

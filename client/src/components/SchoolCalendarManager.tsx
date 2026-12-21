@@ -14,7 +14,8 @@ import {
   Grid,
   AlertTriangle,
   Upload,
-  Download
+  Download,
+  CalendarRange
 } from 'lucide-react';
 import {
   Paper,
@@ -43,6 +44,25 @@ import { getColomboCivilDate } from '../utils/dateUtils';
 import './schoolCalendar.css';
 
 export type CalendarDayType = 'holiday' | 'exam_day' | 'special_school_day' | 'other_override';
+
+export interface AcademicPeriodRecord {
+  id: number;
+  name: string;
+  start_date: string;
+  end_date: string;
+  is_current: number;
+  terms?: Array<{
+    id: number;
+    term_number: number;
+    name: string;
+    start_date: string | null;
+    end_date: string | null;
+    is_current: number;
+  }>;
+  attendance_session_count?: number;
+  min_attendance_date?: string | null;
+  max_attendance_date?: string | null;
+}
 
 export interface CalendarOverrideRecord {
   id: number;
@@ -153,6 +173,29 @@ function formatReadableDate(dateStr: string): string {
   });
 }
 
+function formatShortCivilDate(dateStr: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.toLocaleDateString('en-US', {
+    timeZone: 'UTC',
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric'
+  });
+}
+
+function countInclusiveDays(startStr: string, endStr: string): number {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startStr) || !/^\d{4}-\d{2}-\d{2}$/.test(endStr) || endStr < startStr) {
+    return 0;
+  }
+  const [sy, sm, sd] = startStr.split('-').map(Number);
+  const [ey, em, ed] = endStr.split('-').map(Number);
+  const startMs = Date.UTC(sy, sm - 1, sd);
+  const endMs = Date.UTC(ey, em - 1, ed);
+  return Math.round((endMs - startMs) / 86_400_000) + 1;
+}
+
 export const SchoolCalendarManager: React.FC = () => {
   const toast = useToast();
   const todayStr = getColomboCivilDate();
@@ -164,6 +207,7 @@ export const SchoolCalendarManager: React.FC = () => {
   const [viewMode, setViewMode] = useState<'yearly' | 'monthly' | 'list'>('yearly');
 
   const [overrides, setOverrides] = useState<CalendarOverrideRecord[]>([]);
+  const [academicYears, setAcademicYears] = useState<AcademicPeriodRecord[]>([]);
   const [counts, setCounts] = useState({
     total: 0,
     holiday: 0,
@@ -174,6 +218,18 @@ export const SchoolCalendarManager: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [isEditingCalendar, setIsEditingCalendar] = useState<boolean>(false);
+
+  // Academic Period Modal state
+  const [periodModalOpen, setPeriodModalOpen] = useState<boolean>(false);
+  const [savingPeriod, setSavingPeriod] = useState<boolean>(false);
+  const [periodError, setPeriodError] = useState<string | null>(null);
+  const [periodAttendanceWarning, setPeriodAttendanceWarning] = useState<{
+    count: number;
+    minDate: string | null;
+    maxDate: string | null;
+  } | null>(null);
+  const [confirmOutOfBounds, setConfirmOutOfBounds] = useState<boolean>(false);
+  const [adjustTermsToFit, setAdjustTermsToFit] = useState<boolean>(true);
 
   // List view filters
   const [listSearch, setListSearch] = useState<string>('');
@@ -217,14 +273,37 @@ export const SchoolCalendarManager: React.FC = () => {
     }
   });
 
+  const periodForm = useForm({
+    mode: 'controlled',
+    initialValues: {
+      name: String(initialYear),
+      start_date: `${initialYear}-01-01`,
+      end_date: `${initialYear}-12-31`
+    },
+    validate: {
+      name: (val) => (!val || !val.trim() ? 'Academic year name is required' : null),
+      start_date: isNotEmpty('Starting date is required'),
+      end_date: (val, values) =>
+        !val
+          ? 'End date is required'
+          : val < values.start_date
+            ? 'End date cannot precede starting date'
+            : null
+    }
+  });
+
   const loadCalendar = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await api.getSchoolCalendar({ year: selectedYear });
+      const [res, periodRes] = await Promise.all([
+        api.getSchoolCalendar({ year: selectedYear }),
+        api.getAcademicPeriods().catch(() => ({ years: [] }))
+      ]);
       setOverrides(res?.overrides || []);
       if (res?.counts) {
         setCounts(res.counts);
       }
+      setAcademicYears(periodRes?.years || []);
     } catch (err: any) {
       toast.showError(err.message || 'Failed to load yearly school calendar.');
     } finally {
@@ -246,6 +325,94 @@ export const SchoolCalendarManager: React.FC = () => {
     }
     return map;
   }, [overrides]);
+
+  const matchedAcademicYear = useMemo<AcademicPeriodRecord | null>(() => {
+    if (academicYears.length === 0) return null;
+    const yearStr = String(selectedYear);
+    const yearStart = `${yearStr}-01-01`;
+    const yearEnd = `${yearStr}-12-31`;
+
+    const exactNameMatch = academicYears.find((y) => y.name.trim() === yearStr);
+    if (exactNameMatch) return exactNameMatch;
+
+    const overlapping = academicYears.filter(
+      (y) => y.start_date <= yearEnd && y.end_date >= yearStart
+    );
+    if (overlapping.length > 0) {
+      return overlapping.find((y) => Number(y.is_current) === 1) || overlapping[0];
+    }
+    return null;
+  }, [academicYears, selectedYear]);
+
+  const outOfBoundsTermsPreview = useMemo(() => {
+    if (!matchedAcademicYear?.terms?.length) return [];
+    const { start_date, end_date } = periodForm.values;
+    if (!start_date || !end_date || end_date < start_date) return [];
+    return matchedAcademicYear.terms.filter(
+      (t) =>
+        (t.start_date && (t.start_date < start_date || t.start_date > end_date)) ||
+        (t.end_date && (t.end_date < start_date || t.end_date > end_date))
+    );
+  }, [matchedAcademicYear, periodForm.values]);
+
+  const openPeriodModal = () => {
+    setPeriodError(null);
+    setPeriodAttendanceWarning(null);
+    setConfirmOutOfBounds(false);
+    setAdjustTermsToFit(true);
+    if (matchedAcademicYear) {
+      periodForm.setValues({
+        name: matchedAcademicYear.name,
+        start_date: matchedAcademicYear.start_date,
+        end_date: matchedAcademicYear.end_date
+      });
+    } else {
+      periodForm.setValues({
+        name: String(selectedYear),
+        start_date: `${selectedYear}-01-01`,
+        end_date: `${selectedYear}-12-31`
+      });
+    }
+    periodForm.clearErrors();
+    setPeriodModalOpen(true);
+  };
+
+  const handleSavePeriod = periodForm.onSubmit(async (values) => {
+    try {
+      setSavingPeriod(true);
+      setPeriodError(null);
+      const res = await api.saveAcademicPeriod({
+        id: matchedAcademicYear?.id ?? null,
+        name: values.name.trim(),
+        start_date: values.start_date,
+        end_date: values.end_date,
+        confirmOutOfBoundsAttendance: confirmOutOfBounds,
+        adjustTermsToFit: outOfBoundsTermsPreview.length > 0 ? adjustTermsToFit : false
+      });
+
+      if (res?.years) {
+        setAcademicYears(res.years);
+      }
+      window.dispatchEvent(new Event('skoolsys:academic-year-updated'));
+      setPeriodModalOpen(false);
+      toast.showSuccess(res?.message || 'Academic period updated.');
+      await loadCalendar();
+    } catch (err: any) {
+      if (err?.code === 'ATTENDANCE_OUTSIDE_PROPOSED_PERIOD') {
+        const details = err?.problemDetails?.details || {};
+        setPeriodAttendanceWarning({
+          count: Number(details.count || 0),
+          minDate: details.minDate || null,
+          maxDate: details.maxDate || null
+        });
+        setPeriodError(null);
+      } else {
+        setPeriodError(err?.message || 'Failed to update academic period.');
+      }
+    } finally {
+      setSavingPeriod(false);
+    }
+  });
 
   const filteredList = useMemo(() => {
     return overrides.filter((item) => {
@@ -479,22 +646,42 @@ export const SchoolCalendarManager: React.FC = () => {
     const override = overrideByDate.get(dateStr);
     const isWeekend = isWeekendIsoDate(dateStr);
     const isToday = dateStr === todayStr;
+    const isOutsidePeriod = Boolean(
+      matchedAcademicYear &&
+        (dateStr < matchedAcademicYear.start_date || dateStr > matchedAcademicYear.end_date)
+    );
+    const isPeriodStart = Boolean(matchedAcademicYear && dateStr === matchedAcademicYear.start_date);
+    const isPeriodEnd = Boolean(matchedAcademicYear && dateStr === matchedAcademicYear.end_date);
+
+    const periodHint = isPeriodStart
+      ? ' • Academic Period Starts'
+      : isPeriodEnd
+        ? ' • Academic Period Ends'
+        : isOutsidePeriod
+          ? ' • Outside Academic Period'
+          : '';
+
+    const extraClasses = `${isToday ? ' kcc-day--today' : ''}${isOutsidePeriod ? ' kcc-day--outside-period' : ''}${isPeriodStart || isPeriodEnd ? ' kcc-day--period-edge' : ''}`;
 
     if (override) {
       const meta = DAY_TYPE_META[override.day_type];
       return {
         override,
-        cssClass: `kcc-day--${override.day_type}${isToday ? ' kcc-day--today' : ''}`,
+        isOutsidePeriod,
+        cssClass: `kcc-day--${override.day_type}${extraClasses}`,
         tooltip: `${formatReadableDate(dateStr)} — ${override.title} (${meta.label}, ${
           override.is_school_day ? 'School Open' : 'School Closed'
-        })`
+        })${periodHint}`
       };
     }
 
     return {
       override: null,
-      cssClass: `${isWeekend ? 'kcc-day--weekend' : 'kcc-day--regular'}${isToday ? ' kcc-day--today' : ''}`,
-      tooltip: `${formatReadableDate(dateStr)} — ${isWeekend ? 'Regular Weekend (Closed)' : 'Regular School Day'}`
+      isOutsidePeriod,
+      cssClass: `${isWeekend ? 'kcc-day--weekend' : 'kcc-day--regular'}${extraClasses}`,
+      tooltip: `${formatReadableDate(dateStr)} — ${
+        isWeekend ? 'Regular Weekend (Closed)' : 'Regular School Day'
+      }${periodHint}`
     };
   };
 
@@ -653,6 +840,64 @@ export const SchoolCalendarManager: React.FC = () => {
           </Group>
         </div>
 
+        {/* Academic Period Configuration Strip */}
+        <div className="kcc-cal-period-strip" aria-label="Academic period settings">
+          <div className="kcc-cal-period-info">
+            <div className="kcc-cal-period-title-row">
+              <CalendarRange size={16} className="kcc-cal-period-icon" />
+              <Text fw={700} size="sm">
+                Academic Period
+              </Text>
+              {matchedAcademicYear ? (
+                <>
+                  <Badge size="xs" variant="light" color="blue">
+                    Year {matchedAcademicYear.name}
+                  </Badge>
+                  {Number(matchedAcademicYear.is_current) === 1 && (
+                    <Badge size="xs" variant="light" color="teal">
+                      Current
+                    </Badge>
+                  )}
+                </>
+              ) : (
+                <Badge size="xs" variant="light" color="gray">
+                  Not Configured ({selectedYear})
+                </Badge>
+              )}
+            </div>
+
+            {matchedAcademicYear ? (
+              <Text size="xs" c="dimmed" className="kcc-cal-period-dates">
+                <strong>{formatShortCivilDate(matchedAcademicYear.start_date)}</strong>
+                {' → '}
+                <strong>{formatShortCivilDate(matchedAcademicYear.end_date)}</strong>
+                {' '}
+                ({countInclusiveDays(matchedAcademicYear.start_date, matchedAcademicYear.end_date)} days)
+                {matchedAcademicYear.attendance_session_count ? (
+                  <> &bull; {matchedAcademicYear.attendance_session_count} attendance session(s) recorded</>
+                ) : null}
+              </Text>
+            ) : (
+              <Text size="xs" c="dimmed">
+                No starting and ending dates are configured for {selectedYear} yet. Set an academic period to define register date bounds.
+              </Text>
+            )}
+          </div>
+
+          <Button
+            type="button"
+            size="xs"
+            variant="light"
+            color="blue"
+            leftSection={<CalendarRange size={14} />}
+            onClick={openPeriodModal}
+            disabled={loading}
+            className="kcc-cal-period-btn"
+          >
+            {matchedAcademicYear ? 'Edit Period' : 'Set Period'}
+          </Button>
+        </div>
+
         {/* Color Legend & Yearly Counts */}
         <div className="kcc-cal-legend" aria-label="Calendar day color legend">
           <span className="kcc-cal-legend-item">
@@ -679,6 +924,12 @@ export const SchoolCalendarManager: React.FC = () => {
             <span className="kcc-cal-dot kcc-cal-dot--other_override" />
             <span>Other Special Day ({counts.other_override})</span>
           </span>
+          {matchedAcademicYear && (
+            <span className="kcc-cal-legend-item">
+              <span className="kcc-cal-dot kcc-cal-dot--outside-period" />
+              <span>Outside Academic Period</span>
+            </span>
+          )}
         </div>
 
         {/* ================================================================ */}
@@ -1043,6 +1294,149 @@ export const SchoolCalendarManager: React.FC = () => {
           </Stack>
         )}
       </Stack>
+
+      {/* ================================================================ */}
+      {/* SET / EDIT ACADEMIC PERIOD MODAL                                 */}
+      {/* ================================================================ */}
+      <Modal
+        opened={periodModalOpen}
+        onClose={() => !savingPeriod && setPeriodModalOpen(false)}
+        title={
+          <Group gap="xs">
+            <CalendarRange size={18} color="#2563eb" />
+            <Text fw={700} size="md">
+              {matchedAcademicYear
+                ? `Edit Academic Period — Year ${matchedAcademicYear.name}`
+                : `Set Academic Period — Year ${selectedYear}`}
+            </Text>
+          </Group>
+        }
+        size="md"
+        centered
+      >
+        <form onSubmit={handleSavePeriod}>
+          <Stack gap="sm">
+            <Text size="xs" c="dimmed">
+              Define the official opening and closing dates for this academic year. Daily attendance submissions enforce these bounds.
+            </Text>
+
+            <TextInput
+              label="Academic Year Name"
+              required
+              disabled={Boolean(matchedAcademicYear)}
+              description={
+                matchedAcademicYear
+                  ? 'Linked to the active academic year record for classes and enrollments.'
+                  : 'Creates a calendar period record for this year without switching the current active enrollment year.'
+              }
+              {...periodForm.getInputProps('name')}
+            />
+
+            <Group grow align="flex-start">
+              <TextInput
+                label="Starting Date"
+                type="date"
+                required
+                {...periodForm.getInputProps('start_date')}
+                onChange={(e) => {
+                  periodForm.setFieldValue('start_date', e.currentTarget.value);
+                  setPeriodAttendanceWarning(null);
+                  setConfirmOutOfBounds(false);
+                }}
+              />
+              <TextInput
+                label="End Date"
+                type="date"
+                required
+                min={periodForm.values.start_date}
+                {...periodForm.getInputProps('end_date')}
+                onChange={(e) => {
+                  periodForm.setFieldValue('end_date', e.currentTarget.value);
+                  setPeriodAttendanceWarning(null);
+                  setConfirmOutOfBounds(false);
+                }}
+              />
+            </Group>
+
+            {periodForm.values.start_date &&
+              periodForm.values.end_date &&
+              periodForm.values.end_date >= periodForm.values.start_date && (
+                <Paper withBorder p="xs" radius="md" style={{ background: 'var(--bg-subtle)' }}>
+                  <Text size="xs" fw={600}>
+                    Selected Span:{' '}
+                    {formatShortCivilDate(periodForm.values.start_date)} →{' '}
+                    {formatShortCivilDate(periodForm.values.end_date)} (
+                    {countInclusiveDays(periodForm.values.start_date, periodForm.values.end_date)} days)
+                  </Text>
+                </Paper>
+              )}
+
+            {outOfBoundsTermsPreview.length > 0 && (
+              <Alert color="amber" variant="light" icon={<AlertTriangle size={16} />} radius="md">
+                <Stack gap={6}>
+                  <Text size="xs" fw={600}>
+                    {outOfBoundsTermsPreview.length} Term(s) extend outside this proposed range:{' '}
+                    {outOfBoundsTermsPreview.map((t) => t.name).join(', ')}.
+                  </Text>
+                  <Switch
+                    size="xs"
+                    label="Automatically adjust those Term boundary dates to fit within the new Academic Period"
+                    checked={adjustTermsToFit}
+                    onChange={(e) => setAdjustTermsToFit(e.currentTarget.checked)}
+                  />
+                </Stack>
+              </Alert>
+            )}
+
+            {periodAttendanceWarning && (
+              <Alert color="orange" variant="light" icon={<AlertTriangle size={16} />} radius="md">
+                <Stack gap={6}>
+                  <Text size="xs" fw={600}>
+                    {periodAttendanceWarning.count} existing attendance session(s) (
+                    {periodAttendanceWarning.minDate} to {periodAttendanceWarning.maxDate}) fall outside{' '}
+                    {periodForm.values.start_date} – {periodForm.values.end_date}. Existing history will be preserved, but further edits on out-of-range dates will be blocked.
+                  </Text>
+                  <Switch
+                    size="xs"
+                    color="orange"
+                    label="I understand — save this Academic Period anyway"
+                    checked={confirmOutOfBounds}
+                    onChange={(e) => setConfirmOutOfBounds(e.currentTarget.checked)}
+                  />
+                </Stack>
+              </Alert>
+            )}
+
+            {periodError && (
+              <Alert color="red" variant="light" icon={<AlertTriangle size={16} />} radius="md">
+                <Text size="xs" fw={600}>
+                  {periodError}
+                </Text>
+              </Alert>
+            )}
+
+            <Group justify="flex-end" gap="xs" mt="sm">
+              <Button
+                type="button"
+                variant="default"
+                onClick={() => setPeriodModalOpen(false)}
+                disabled={savingPeriod}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                color="blue"
+                leftSection={<Save size={14} />}
+                loading={savingPeriod}
+                disabled={Boolean(periodAttendanceWarning && !confirmOutOfBounds)}
+              >
+                Save Academic Period
+              </Button>
+            </Group>
+          </Stack>
+        </form>
+      </Modal>
 
       {/* ================================================================ */}
       {/* ADD / EDIT CALENDAR OVERRIDE MODAL                               */}

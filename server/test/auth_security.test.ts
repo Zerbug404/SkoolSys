@@ -144,8 +144,8 @@ describe('PR-002: Authentication & Session Security Tests', () => {
       });
       assert.equal(meBefore.status, 200);
 
-      // 3. Admin deactivates teacher account in database
-      db.prepare('UPDATE users SET is_active = 0 WHERE id = ?').run(fixtures.classTeacher.id);
+      // 3. Admin deactivates teacher staff record in database
+      db.prepare('UPDATE staff SET is_active = 0 WHERE id = ?').run(fixtures.classTeacher.id);
 
       // 4. Immediately, the previously issued token is rejected on /api/auth/me with 401
       const meAfter = await server.request('/api/auth/me', {
@@ -162,7 +162,7 @@ describe('PR-002: Authentication & Session Security Tests', () => {
       assert.equal(studentsAfter.status, 401);
 
       // Re-activate teacher for remaining tests
-      db.prepare('UPDATE users SET is_active = 1 WHERE id = ?').run(fixtures.classTeacher.id);
+      db.prepare('UPDATE staff SET is_active = 1 WHERE id = ?').run(fixtures.classTeacher.id);
     });
   });
 
@@ -225,7 +225,7 @@ describe('PR-002: Authentication & Session Security Tests', () => {
       assert.equal(adminForbidden.status, 403);
 
       // 2. Change role in database to admin without modifying token_version
-      db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(fixtures.subjectTeacher.id);
+      db.prepare("UPDATE staff SET role = 'admin' WHERE id = ?").run(fixtures.subjectTeacher.id);
 
       // 3. User makes request with same token; live role rehydration permits admin access
       const adminAllowed = await server.request('/api/admin/users', {
@@ -234,7 +234,7 @@ describe('PR-002: Authentication & Session Security Tests', () => {
       assert.equal(adminAllowed.status, 200);
 
       // Revert role back to teacher
-      db.prepare("UPDATE users SET role = 'teacher' WHERE id = ?").run(fixtures.subjectTeacher.id);
+      db.prepare("UPDATE staff SET role = 'teacher' WHERE id = ?").run(fixtures.subjectTeacher.id);
     });
   });
 

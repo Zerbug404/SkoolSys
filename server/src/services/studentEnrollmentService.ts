@@ -72,7 +72,7 @@ export function getStudentSubjectEnrollments(
     JOIN subjects sub ON sse.subject_id = sub.id
     JOIN classes c ON sse.class_id = c.id
     JOIN academic_years ay ON sse.academic_year_id = ay.id
-    LEFT JOIN users u ON sse.verified_by_user_id = u.id
+    LEFT JOIN staff u ON sse.verified_by_user_id = u.id
     WHERE sse.student_id = ?
   `;
   const params: any[] = [studentId];
@@ -104,7 +104,7 @@ export function getClassSubjectEnrollments(
     JOIN subjects sub ON sse.subject_id = sub.id
     JOIN classes c ON sse.class_id = c.id
     JOIN academic_years ay ON sse.academic_year_id = ay.id
-    LEFT JOIN users u ON sse.verified_by_user_id = u.id
+    LEFT JOIN staff u ON sse.verified_by_user_id = u.id
     WHERE sse.class_id = ? AND sse.subject_id = ?
   `;
   const params: any[] = [classId, subjectId];
@@ -308,7 +308,7 @@ export function canManageEnrollmentAction(
   userId: number,
   enrollmentId: number
 ): { allowed: boolean; reason?: string; statusCode?: number; enrollment?: any } {
-  const user = db.prepare('SELECT id, is_active FROM users WHERE id = ?').get(userId) as { id: number; is_active: number } | undefined;
+  const user = db.prepare('SELECT id, is_active FROM staff WHERE id = ?').get(userId) as { id: number; is_active: number } | undefined;
   if (!user || user.is_active !== 1) {
     return {
       allowed: false,
@@ -369,7 +369,7 @@ export function verifyStudentEnrollment(
   db.exec('BEGIN IMMEDIATE;');
   try {
     // 1. Live active user check
-    const user = db.prepare('SELECT id, username, is_active FROM users WHERE id = ?').get(verifierUserId) as { id: number; username: string; is_active: number } | undefined;
+    const user = db.prepare('SELECT id, full_name as username, is_active FROM staff WHERE id = ?').get(verifierUserId) as { id: number; username: string; is_active: number } | undefined;
     if (!user || user.is_active !== 1) {
       const err = new Error('User account is inactive or not found.');
       (err as any).statusCode = 403;
@@ -481,7 +481,7 @@ export function dropStudentEnrollment(
   db.exec('BEGIN IMMEDIATE;');
   try {
     // 1. Live active user check
-    const user = db.prepare('SELECT id, username, is_active FROM users WHERE id = ?').get(actorUserId) as { id: number; username: string; is_active: number } | undefined;
+    const user = db.prepare('SELECT id, full_name as username, is_active FROM staff WHERE id = ?').get(actorUserId) as { id: number; username: string; is_active: number } | undefined;
     if (!user || user.is_active !== 1) {
       const err = new Error('User account is inactive or not found.');
       (err as any).statusCode = 403;

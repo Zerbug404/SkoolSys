@@ -23,7 +23,6 @@ import {
   Text,
   Badge,
   Button,
-  Group,
   ScrollArea,
   Stack,
   Box
@@ -553,6 +552,9 @@ export const MobileSequentialAttendance: React.FC<Props> = ({
     const mutationPayload: OfflineAttendanceMutation = {
       clientMutationId,
       schoolId: 'kcc',
+      accountId: user.accountId,
+      staffId: user.staffId ?? user.id,
+      linkId: user.linkId,
       userId: user.id,
       academicYearId: selectedAcademicYearId,
       classId: selectedClassId,
@@ -952,11 +954,12 @@ export const MobileSequentialAttendance: React.FC<Props> = ({
                       </div>
                     </button>
                   </div>
-                  <Group justify="center" mt="sm">
+                  <div className="msa-secondary-actions">
                     {(['late', 'excused'] as const).map(status => (
                       <Button
                         key={status}
                         variant={currentRecord?.status === status ? 'filled' : 'default'}
+                        className="msa-secondary-btn"
                         aria-pressed={currentRecord?.status === status}
                         onClick={() => {
                           setAttendanceMap(previous => ({
@@ -969,14 +972,14 @@ export const MobileSequentialAttendance: React.FC<Props> = ({
                         {status === 'late' ? 'Late' : 'Excused'}
                       </Button>
                     ))}
-                  </Group>
+                  </div>
 
                   <p className="msa-instruction-text">
                     Select a status to continue roll call
                   </p>
                 </>
               ) : (
-                <Box mt="sm" p="sm" style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px', textAlign: 'center' }}>
+                <Box mt="sm" p="sm" style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', borderRadius: '8px', textAlign: 'center' }}>
                   <Text size="xs" fw={600} c="dimmed">
                     Read-Only Oversight View — Use arrows below to review pupils
                   </Text>
@@ -1093,8 +1096,8 @@ export const MobileSequentialAttendance: React.FC<Props> = ({
               </div>
 
               {counts.absent === 0 ? (
-                <Box p="sm" style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '8px' }}>
-                  <Text size="sm" c="green.8" fw={600}>
+                <Box p="sm" style={{ background: 'var(--present-bg)', border: '1px solid var(--present-border)', borderRadius: '8px' }}>
+                  <Text size="sm" c="var(--present)" fw={600}>
                     {counts.recorded === 0 ? 'No attendance recorded yet.' : 'No absences recorded.'}
                   </Text>
                 </Box>
@@ -1136,11 +1139,11 @@ export const MobileSequentialAttendance: React.FC<Props> = ({
 
             {/* Unrecorded Alert */}
             {counts.unrecorded > 0 && (
-              <Box mt="md" style={{ display: 'flex', gap: '10px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '8px', padding: '10px' }} role="alert">
-                <AlertTriangle size={18} color="#b45309" style={{ flexShrink: 0, marginTop: '2px' }} />
+              <Box mt="md" style={{ display: 'flex', gap: '10px', background: 'var(--late-bg)', border: '1px solid var(--late-border)', borderRadius: '8px', padding: '10px' }} role="alert">
+                <AlertTriangle size={18} color="var(--late)" style={{ flexShrink: 0, marginTop: '2px' }} />
                 <div>
-                  <strong style={{ fontSize: '0.84rem', color: '#92400e' }}>{counts.unrecorded} Student(s) Unrecorded</strong>
-                  <p style={{ margin: '2px 0 0 0', fontSize: '0.78rem', color: '#b45309' }}>
+                  <strong style={{ fontSize: '0.84rem', color: 'var(--late)' }}>{counts.unrecorded} Student(s) Unrecorded</strong>
+                  <p style={{ margin: '2px 0 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                     All students must have attendance marked before final register submission.
                   </p>
                 </div>
@@ -1180,7 +1183,7 @@ export const MobileSequentialAttendance: React.FC<Props> = ({
                 </Button>
               </div>
             ) : (
-              <Box mt="md" p="sm" style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px', textAlign: 'center' }}>
+              <Box mt="md" p="sm" style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', borderRadius: '8px', textAlign: 'center' }}>
                 <Text size="xs" fw={600} c="dimmed">
                   Read-Only Oversight View — Only the assigned class teacher or an administrator can save or submit this register.
                 </Text>
@@ -1289,7 +1292,7 @@ export const MobileSequentialAttendance: React.FC<Props> = ({
             aria-label="Quick Roster Jump Drawer"
           >
             <div className="msa-drawer-header">
-              <Title order={4} c="#0f172a">Class Roster ({students.length})</Title>
+              <Title order={4} c="var(--text-main)">Class Roster ({students.length})</Title>
               <button
                 type="button"
                 className="msa-modal-close"

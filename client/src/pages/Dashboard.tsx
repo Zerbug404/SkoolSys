@@ -34,16 +34,16 @@ interface DashboardProps {
 export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, user }) => {
   // Determine user role and authorization scope
   const userAuthorizations: any[] = user?.authorizations || [];
-  const isLeadership =
+  const isExecutiveAdmin =
     isUserAdmin(user) ||
-    user?.role === 'section_head' ||
     userAuthorizations.some((a) =>
-      ['principal', 'vice_principal_academic', 'section_head'].includes(a.auth_role)
+      ['principal', 'vice_principal_academic'].includes(a.auth_role)
     );
 
-  // Role-tailored active view mode: administrators can preview teacher cockpit
+  // Role-tailored active view mode: only Admins/Principals default to Executive school-wide view;
+  // Sectional Heads & Teachers default to their scoped supervisory / homeroom cockpit.
   const [activeView, setActiveView] = useState<'admin' | 'teacher'>(
-    isLeadership ? 'admin' : 'teacher'
+    isExecutiveAdmin ? 'admin' : 'teacher'
   );
 
   // Core metrics & operational data
@@ -162,8 +162,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, user }) => {
       let pendingRegistrationsCount = Number(summaryRes?.stats?.pendingRegistrationsCount ?? 0);
       if (isUserAdmin(user) && summaryRes?.stats?.pendingRegistrationsCount === undefined) {
         try {
-          const regRes = await api.getRegistrations('pending_verification');
-          pendingRegistrationsCount = (regRes?.registrations || []).length;
+          const reqRes = await api.getAccessRequests({ status: 'pending' });
+          pendingRegistrationsCount = (reqRes?.requests || []).length;
         } catch {
           pendingRegistrationsCount = 0;
         }
@@ -223,16 +223,18 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, user }) => {
     return () => clearTimeout(timer);
   }, [loadDashboardData]);
 
-  // Identify teacher's assigned classes list
+  // Identify teacher's homeroom classes (exclude read-only subject_teacher assignments from roll-call CTA)
   const teacherAvailableClasses = useMemo(() => {
     const classTeacherIds: number[] = user?.classTeacherClassIds || [];
     const assignments: any[] = user?.assignments || [];
     const setIds = new Set<number>();
 
     classTeacherIds.forEach((id) => setIds.add(id));
-    assignments.forEach((a) => setIds.add(a.class_id));
+    assignments
+      .filter((a) => a.assignment_type === 'class_teacher')
+      .forEach((a) => setIds.add(a.class_id));
 
-    if (setIds.size === 0 && isLeadership && classesList.length > 0) {
+    if (setIds.size === 0 && isExecutiveAdmin && classesList.length > 0) {
       setIds.add(classesList[0].id);
     }
 
@@ -243,7 +245,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, user }) => {
         name: found?.class_name || found?.name || `Class ${id}`
       };
     });
-  }, [user, isLeadership, classesList, dailyReport]);
+  }, [user, isExecutiveAdmin, classesList, dailyReport]);
 
   // Identify teacher's primary assigned class
   const teacherPrimaryClass = useMemo(() => {
@@ -441,18 +443,17 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, user }) => {
       onAction?: () => void;
     }> = [];
 
-    // 1. Pending Staff Registration Requests (Admin / Super Admin)
+    // 1. Pending Google Account Access Requests (Admin / Super Admin)
     if (isUserAdmin(user) && stats.pendingRegistrationsCount > 0) {
       const pendingCount = stats.pendingRegistrationsCount;
       items.push({
         id: 'pending-staff-registrations',
-        title: `${pendingCount} Staff Registration Request${pendingCount === 1 ? '' : 's'} Pending Verification`,
-        description: `${pendingCount} newly registered staff account${pendingCount === 1 ? ' requires' : 's require'} administrator approval and role assignment before signing in.`,
+        title: `${pendingCount} Google Access Request${pendingCount === 1 ? '' : 's'} Pending Approval`,
+        description: `${pendingCount} Google sign-in request${pendingCount === 1 ? ' awaits' : 's await'} administrator review and staff account linking.`,
         type: 'warning',
-        actionLabel: 'Review Requests',
+        actionLabel: 'Open User Management',
         onAction: () => {
-          sessionStorage.setItem('skoolsys_admin_focus_registrations', '1');
-          onNavigate('admin');
+          onNavigate('user-management');
         }
       });
     }
@@ -616,6 +617,16 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, user }) => {
                 <CalendarCheck size={15} />
                 <span>Take Attendance</span>
               </button>
+            ) : dashboardSummary?.is_section_head && !dashboardSummary?.homeroom_classes?.length ? (
+              <button
+                type="button"
+                onClick={() => onNavigate('mobile-classroom-status')}
+                className="btn btn-primary btn-sm kcc-dash-primary-btn"
+                aria-label="Open section classroom walkthrough"
+              >
+                <Smartphone size={15} />
+                <span>Walkthrough</span>
+              </button>
             ) : (
               <button
                 type="button"
@@ -628,8 +639,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, user }) => {
               </button>
             )}
 
-            {/* View Switcher for Administrators */}
-            {isLeadership && (
+            {/* View Switcher for Executive Administrators */}
+            {isExecutiveAdmin && (
               <div className="kcc-dash-view-switcher" role="radiogroup" aria-label="Dashboard presentation view">
                 <button
                   type="button"
@@ -1126,7 +1137,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, user }) => {
             <section className="kcc-sh-supervisory-card" aria-label="Section Head supervisory overview">
               <div className="kcc-card-header">
                 <div>
-                  <h2 className="kcc-card-title" style={{ color: '#1e3a8a' }}>
+                  <h2 className="kcc-card-title" style={{ color: 'var(--primary)' }}>
                     Section Head Supervisory Overview
                   </h2>
                   <p className="kcc-card-subtitle">
@@ -1250,54 +1261,82 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, user }) => {
             </section>
           )}
 
-          {/* Single / Primary Class Teacher Action Card */}
-          <section className="kcc-teacher-cockpit-card" aria-label="Class Teacher attendance action">
-            <div className="kcc-teacher-cockpit-content">
-              <div className="kcc-teacher-badge-row">
-                <span className={`kcc-sub-badge ${teacherRegisterState.status === 'submitted' ? 'completed' : 'pending'}`}>
-                  {teacherRegisterState.label}
-                </span>
-                <span className="kcc-teacher-class-name">
-                  {teacherPrimaryClass?.className || 'Assigned Class'}
-                </span>
-              </div>
+          {/* Fallback Teacher Action Card (when homeroom_classes block is not displayed) */}
+          {(!dashboardSummary?.homeroom_classes || dashboardSummary.homeroom_classes.length === 0) &&
+            (teacherPrimaryClass ? (
+              <section className="kcc-teacher-cockpit-card" aria-label="Class Teacher attendance action">
+                <div className="kcc-teacher-cockpit-content">
+                  <div className="kcc-teacher-badge-row">
+                    <span className={`kcc-sub-badge ${teacherRegisterState.status === 'submitted' ? 'completed' : 'pending'}`}>
+                      {teacherRegisterState.label}
+                    </span>
+                    <span className="kcc-teacher-class-name">
+                      {teacherPrimaryClass.className}
+                    </span>
+                  </div>
 
-              <h2 className="kcc-teacher-hero-title">
-                {teacherRegisterState.status === 'submitted'
-                  ? 'Morning Attendance Verified'
-                  : 'Daily Roll-Call Required'}
-              </h2>
-              <p className="kcc-teacher-hero-desc">
-                {teacherRegisterState.status === 'submitted'
-                  ? `Finalized attendance register for ${teacherPrimaryClass?.className || 'class'} is recorded on the school server.`
-                  : `Please record and submit student attendance for ${teacherPrimaryClass?.className || 'your homeroom class'} today.`}
-              </p>
+                  <h2 className="kcc-teacher-hero-title">
+                    {teacherRegisterState.status === 'submitted'
+                      ? 'Morning Attendance Verified'
+                      : 'Daily Roll-Call Required'}
+                  </h2>
+                  <p className="kcc-teacher-hero-desc">
+                    {teacherRegisterState.status === 'submitted'
+                      ? `Finalized attendance register for ${teacherPrimaryClass.className} is recorded on the school server.`
+                      : `Please record and submit student attendance for ${teacherPrimaryClass.className} today.`}
+                  </p>
 
-              <div className="kcc-teacher-actions-bar">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (teacherPrimaryClass?.classId) {
-                      sessionStorage.setItem('skoolsys_target_attendance_class', String(teacherPrimaryClass.classId));
-                    }
-                    onNavigate('mobile-attendance');
-                  }}
-                  className="btn btn-primary btn-md"
-                >
-                  <UserCheck size={16} />
-                  <span>{teacherRegisterState.cta}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('attendance-reports')}
-                  className="btn btn-secondary btn-md"
-                >
-                  <FileSpreadsheet size={16} />
-                  <span>Monthly Attendance Summary</span>
-                </button>
-              </div>
-            </div>
-          </section>
+                  <div className="kcc-teacher-actions-bar">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sessionStorage.setItem('skoolsys_target_attendance_class', String(teacherPrimaryClass.classId));
+                        onNavigate('mobile-attendance');
+                      }}
+                      className="btn btn-primary btn-md"
+                    >
+                      <UserCheck size={16} />
+                      <span>{teacherRegisterState.cta}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('attendance-reports')}
+                      className="btn btn-secondary btn-md"
+                    >
+                      <FileSpreadsheet size={16} />
+                      <span>Monthly Attendance Summary</span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+            ) : !dashboardSummary?.is_section_head ? (
+              <section className="kcc-teacher-cockpit-card" aria-label="Teaching overview">
+                <div className="kcc-teacher-cockpit-content">
+                  <h2 className="kcc-teacher-hero-title">Subject Teaching Access</h2>
+                  <p className="kcc-teacher-hero-desc">
+                    You do not have a primary homeroom class assigned today. Review student attendance reports or pupil records below.
+                  </p>
+                  <div className="kcc-teacher-actions-bar">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('attendance-reports')}
+                      className="btn btn-primary btn-md"
+                    >
+                      <FileSpreadsheet size={16} />
+                      <span>Attendance Reports</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('students')}
+                      className="btn btn-secondary btn-md"
+                    >
+                      <Users size={16} />
+                      <span>Student Records</span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+            ) : null)}
         </div>
       )}
     </div>

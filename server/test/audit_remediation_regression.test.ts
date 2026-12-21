@@ -88,17 +88,27 @@ describe('Audit Remediation Regression Tests', () => {
     assert.equal(badDateRes.status, 400);
   });
 
-  it('4. Staff registration stores +94 phone numbers without formula-prefix corruption', async () => {
-    const res = await server.request('/api/auth/register', {
+  it('4. Legacy /auth/register is retired (410) and Staff Directory stores +94 phone numbers without formula-prefix corruption', async () => {
+    const retiredRes = await server.request('/api/auth/register', {
       method: 'POST',
+      body: {
+        full_name: 'A. M. Test Teacher',
+        staff_id: 'STF-909',
+        email: 'stf909@kcc.lk'
+      }
+    });
+    assert.equal(retiredRes.status, 410);
+
+    const res = await server.request('/api/admin/staff', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: {
         full_name: 'A. M. Test Teacher',
         staff_id: 'STF-909',
         email: 'stf909@kcc.lk',
         phone_number: '+94 77 123 4567',
         description: 'Mathematics Teacher',
-        password: 'Password123',
-        confirm_password: 'Password123'
+        role: 'teacher'
       }
     });
     assert.equal(res.status, 201);

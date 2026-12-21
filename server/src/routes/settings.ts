@@ -19,6 +19,11 @@ import {
   deleteCalendarOverride,
   CalendarServiceError
 } from '../services/schoolCalendarService.js';
+import {
+  listAcademicPeriods,
+  upsertAcademicPeriod,
+  AcademicPeriodError
+} from '../services/academicPeriodService.js';
 import { resolveActivePeriodContext } from '../services/timetableService.js';
 import { isValidCivilDate } from '../utils/dateUtils.js';
 
@@ -391,6 +396,60 @@ router.delete('/calendar/:id', requireAuth, requireRole(['admin', 'super_admin']
       return;
     }
     res.status(400).json({ error: err.message || 'Failed to delete calendar override.' });
+  }
+});
+
+// ============================================================================
+// 4. Academic Period (Start Date - End Date) Endpoints
+// ============================================================================
+
+router.get('/academic-period', requireAuth, (_req, res) => {
+  try {
+    const result = listAcademicPeriods();
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Failed to retrieve academic periods.' });
+  }
+});
+
+router.put('/academic-period', requireAuth, requireRole(['admin', 'super_admin']), (req, res) => {
+  try {
+    const result = upsertAcademicPeriod(req.body || {}, req.user!.id);
+
+    logAudit(
+      req.user!.id,
+      req.user!.username,
+      result.created ? 'CREATE_ACADEMIC_PERIOD' : 'UPDATE_ACADEMIC_PERIOD',
+      'academic_years',
+      result.year.id,
+      {
+        name: result.year.name,
+        previous: result.previous,
+        start_date: result.year.start_date,
+        end_date: result.year.end_date,
+        termsAdjusted: result.termsAdjusted,
+        outOfBoundsTermsCount: result.outOfBoundsTerms.length
+      },
+      req.ip
+    );
+
+    res.status(result.created ? 201 : 200).json({
+      success: true,
+      ...result,
+      message: result.created
+        ? `Academic period ${result.year.name} (${result.year.start_date} to ${result.year.end_date}) created.`
+        : `Academic period for ${result.year.name} updated (${result.year.start_date} to ${result.year.end_date}).`
+    });
+  } catch (err: any) {
+    if (err instanceof AcademicPeriodError) {
+      res.status(err.status).json({
+        error: err.message,
+        code: err.code,
+        details: err.details
+      });
+      return;
+    }
+    res.status(400).json({ error: err.message || 'Failed to save academic period.' });
   }
 });
 

@@ -169,6 +169,12 @@
   border-color: #99f6e4;
 }
 
+[data-theme='dark'] .sk-badge--syncing {
+  background-color: rgba(20, 184, 166, 0.16);
+  color: #2dd4bf;
+  border-color: rgba(20, 184, 166, 0.35);
+}
+
 .sk-badge--synced,
 .sk-badge--submitted {
   background-color: var(--status-present-bg);

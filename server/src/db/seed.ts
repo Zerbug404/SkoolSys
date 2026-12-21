@@ -171,7 +171,15 @@ export function runSeed(options?: { bypassInit?: boolean; targetDbPath?: string;
       'subjects',
       'students',
       'audit_logs',
-      'users',
+      'access_requests',
+      'staff_account_links',
+      'legacy_credentials',
+      'google_auth_challenges',
+      'quarantined_legacy_registrations',
+      'user_accounts',
+      'assignment_history',
+      'staff_profiles',
+      'staff',
       'academic_years'
     ];
 
@@ -203,48 +211,62 @@ export function runSeed(options?: { bypassInit?: boolean; targetDbPath?: string;
       // Table may not exist in all environments
     }
 
-    // 3. System Users & Passwords (Fictional Demo Synthetic Personas — 4-Role Architecture)
+    // 3. System Staff & Transition Accounts (Fictional Demo Synthetic Personas — 4-Role Architecture)
     const salt = bcrypt.genSaltSync(10);
     const superAdminPass = bcrypt.hashSync('superadmin123', salt);
     const adminPass = bcrypt.hashSync('admin123', salt);
     const teacherPass = bcrypt.hashSync('teacher123', salt);
 
-    const verifiedUserStmt = db.prepare(`
-      INSERT INTO users (username, email, password_hash, full_name, role, is_active, account_status, verified_at)
-      VALUES (?, ?, ?, ?, ?, 1, 'verified', datetime('now'))
+    const insertStaffStmt = db.prepare(`
+      INSERT INTO staff (full_name, role, is_active, contact_email, is_quarantined)
+      VALUES (?, ?, 1, ?, 0)
+    `);
+    const insertAccountStmt = db.prepare(`
+      INSERT INTO user_accounts (provider, provider_subject, email_snapshot, email_verified, display_name, status, token_version)
+      VALUES ('legacy', ?, ?, 1, ?, 'active', 1)
+    `);
+    const insertCredStmt = db.prepare(`
+      INSERT INTO legacy_credentials (account_id, staff_id, username, email, password_hash)
+      VALUES (?, ?, ?, ?, ?)
+    `);
+    const insertLinkStmt = db.prepare(`
+      INSERT INTO staff_account_links (account_id, staff_id, linked_by_staff_id)
+      VALUES (?, ?, ?)
     `);
 
+    const seedLegacyStaff = (
+      username: string,
+      email: string,
+      passwordHash: string,
+      fullName: string,
+      role: 'super_admin' | 'admin' | 'section_head' | 'teacher',
+      linkedByStaffId: number | null = null
+    ): { id: number; accountId: number } => {
+      const sRes = insertStaffStmt.run(fullName, role, email);
+      const staffId = Number(sRes.lastInsertRowid);
+      const aRes = insertAccountStmt.run(`legacy:${staffId}`, email, fullName);
+      const accountId = Number(aRes.lastInsertRowid);
+      insertCredStmt.run(accountId, staffId, username, email, passwordHash);
+      insertLinkStmt.run(accountId, staffId, linkedByStaffId ?? staffId);
+      return { id: staffId, accountId };
+    };
+
     // Developer Super Admin (System account — excluded from School Staff Directory)
-    verifiedUserStmt.run('super_admin', 'superadmin@skoolsys.edu', superAdminPass, 'System Developer (Super Admin)', 'super_admin');
+    seedLegacyStaff('super_admin', 'superadmin@skoolsys.edu', superAdminPass, 'System Developer (Super Admin)', 'super_admin');
 
     // School Staff & Leadership Roles
-    verifiedUserStmt.run('admin', 'admin@skoolsys.edu', adminPass, 'Principal', 'admin');
-    verifiedUserStmt.run('vp_academic', 'vp.academic@skoolsys.edu', teacherPass, 'Mr. M.I.M. Nawas (VP Academic)', 'section_head');
-    verifiedUserStmt.run('section_head_junior', 'sh.junior@skoolsys.edu', teacherPass, 'Mr. K.L.M. Farook (Section Head Grades 6-9)', 'section_head');
-    verifiedUserStmt.run('section_head_senior', 'sh.senior@skoolsys.edu', teacherPass, 'Mr. S.H.M. Jameel (Section Head Grades 10-13)', 'section_head');
-    verifiedUserStmt.run('it_admin', 'it.admin@skoolsys.edu', adminPass, 'IT Administrator', 'admin');
-    verifiedUserStmt.run('teacher_nimali', 'nimali.perera@skoolsys.edu', teacherPass, 'Mrs. Nimali Perera', 'teacher');
-    verifiedUserStmt.run('teacher_samantha', 'samantha.silva@skoolsys.edu', teacherPass, 'Mr. Samantha Silva', 'teacher');
-    verifiedUserStmt.run('teacher_priya', 'priya.wickrama@skoolsys.edu', teacherPass, 'Ms. Priyanthi Wickramasinghe', 'teacher');
-    verifiedUserStmt.run('teacher_fathima', 'fathima.rameeza@skoolsys.edu', teacherPass, 'Mrs. Fathima Rameeza', 'teacher');
-    verifiedUserStmt.run('teacher_mansoor', 'mansoor.ahmed@skoolsys.edu', teacherPass, 'Mr. M.A. Mansoor', 'teacher');
-    verifiedUserStmt.run('teacher_kamal', 'kamal.wickremesooriya@skoolsys.edu', teacherPass, 'Mr. Kamal Wickremesooriya', 'teacher');
-    verifiedUserStmt.run('teacher_zareena', 'zareena.begum@skoolsys.edu', teacherPass, 'Mrs. Zareena Begum', 'teacher');
-
-    const adminUser = db.prepare("SELECT id FROM users WHERE username = 'admin'").get() as { id: number };
-    const vpUser = db.prepare("SELECT id FROM users WHERE username = 'vp_academic'").get() as { id: number };
-    const sectionHeadUser = db.prepare("SELECT id FROM users WHERE username = 'section_head_junior'").get() as { id: number };
-    const sectionHeadSeniorUser = db.prepare("SELECT id FROM users WHERE username = 'section_head_senior'").get() as { id: number };
-    const itAdminUser = db.prepare("SELECT id FROM users WHERE username = 'it_admin'").get() as { id: number };
-    const teacherNimali = db.prepare("SELECT id FROM users WHERE username = 'teacher_nimali'").get() as { id: number };
-    const teacherSamantha = db.prepare("SELECT id FROM users WHERE username = 'teacher_samantha'").get() as { id: number };
-    const teacherPriya = db.prepare("SELECT id FROM users WHERE username = 'teacher_priya'").get() as { id: number };
-    const teacherFathima = db.prepare("SELECT id FROM users WHERE username = 'teacher_fathima'").get() as { id: number };
-    const teacherMansoor = db.prepare("SELECT id FROM users WHERE username = 'teacher_mansoor'").get() as { id: number };
-    const teacherKamal = db.prepare("SELECT id FROM users WHERE username = 'teacher_kamal'").get() as { id: number };
-    const teacherZareena = db.prepare("SELECT id FROM users WHERE username = 'teacher_zareena'").get() as { id: number };
-
-    db.prepare("UPDATE users SET verified_by_user_id = ? WHERE role != 'super_admin'").run(adminUser.id);
+    const adminUser = seedLegacyStaff('admin', 'admin@skoolsys.edu', adminPass, 'Principal', 'admin');
+    const vpUser = seedLegacyStaff('vp_academic', 'vp.academic@skoolsys.edu', teacherPass, 'Mr. M.I.M. Nawas (VP Academic)', 'section_head', adminUser.id);
+    const sectionHeadUser = seedLegacyStaff('section_head_junior', 'sh.junior@skoolsys.edu', teacherPass, 'Mr. K.L.M. Farook (Section Head Grades 6-9)', 'section_head', adminUser.id);
+    const sectionHeadSeniorUser = seedLegacyStaff('section_head_senior', 'sh.senior@skoolsys.edu', teacherPass, 'Mr. S.H.M. Jameel (Section Head Grades 10-13)', 'section_head', adminUser.id);
+    const itAdminUser = seedLegacyStaff('it_admin', 'it.admin@skoolsys.edu', adminPass, 'IT Administrator', 'admin', adminUser.id);
+    const teacherNimali = seedLegacyStaff('teacher_nimali', 'nimali.perera@skoolsys.edu', teacherPass, 'Mrs. Nimali Perera', 'teacher', adminUser.id);
+    const teacherSamantha = seedLegacyStaff('teacher_samantha', 'samantha.silva@skoolsys.edu', teacherPass, 'Mr. Samantha Silva', 'teacher', adminUser.id);
+    const teacherPriya = seedLegacyStaff('teacher_priya', 'priya.wickrama@skoolsys.edu', teacherPass, 'Ms. Priyanthi Wickramasinghe', 'teacher', adminUser.id);
+    const teacherFathima = seedLegacyStaff('teacher_fathima', 'fathima.rameeza@skoolsys.edu', teacherPass, 'Mrs. Fathima Rameeza', 'teacher', adminUser.id);
+    const teacherMansoor = seedLegacyStaff('teacher_mansoor', 'mansoor.ahmed@skoolsys.edu', teacherPass, 'Mr. M.A. Mansoor', 'teacher', adminUser.id);
+    const teacherKamal = seedLegacyStaff('teacher_kamal', 'kamal.wickremesooriya@skoolsys.edu', teacherPass, 'Mr. Kamal Wickremesooriya', 'teacher', adminUser.id);
+    const teacherZareena = seedLegacyStaff('teacher_zareena', 'zareena.begum@skoolsys.edu', teacherPass, 'Mrs. Zareena Begum', 'teacher', adminUser.id);
 
     // 3b. 1:1 School Staff Profiles (excludes super_admin developer account)
     const profileStmt = db.prepare(`
@@ -264,15 +286,21 @@ export function runSeed(options?: { bypassInit?: boolean; targetDbPath?: string;
     profileStmt.run(teacherKamal.id, 'STF-011', '+94 77 201 0011', 'A/L Physical Science & Grade 12-Sci Class Teacher');
     profileStmt.run(teacherZareena.id, 'STF-012', '+94 77 201 0012', 'Islam & Social Studies Teacher');
 
-    // 3c. Sample Self-Registered Pending Verification Staff (demonstrating approval workflow)
-    const pendingUserStmt = db.prepare(`
-      INSERT INTO users (username, email, password_hash, full_name, role, is_active, account_status)
-      VALUES (?, ?, ?, ?, 'teacher', 0, 'pending_verification')
-    `);
-    const pend1 = pendingUserStmt.run('stf-104', 'ayesha.rahman@skoolsys.edu', teacherPass, 'Mrs. Ayesha Rahman');
-    profileStmt.run(Number(pend1.lastInsertRowid), 'STF-104', '+94 77 555 0104', 'Newly appointed English & Literature Teacher (Grades 6–7)');
-    const pend2 = pendingUserStmt.run('stf-105', 'haris.ismail@skoolsys.edu', teacherPass, 'Mr. Haris Ismail');
-    profileStmt.run(Number(pend2.lastInsertRowid), 'STF-105', '+94 77 555 0105', 'Sectional Coordinator candidate for G.C.E. O/L Science stream');
+    // 3c. Sample Pre-Created Staff Without Credentials + Pending Google Access Request (demonstrating linking workflow)
+    const unlinkedStaffRes = insertStaffStmt.run('Mrs. Ayesha Rahman', 'teacher', null);
+    const unlinkedStaffId = Number(unlinkedStaffRes.lastInsertRowid);
+    profileStmt.run(unlinkedStaffId, 'STF-104', '+94 77 555 0104', 'Newly appointed English & Literature Teacher (Grades 6–7)');
+
+    const sampleGoogleAccRes = db
+      .prepare(`
+        INSERT INTO user_accounts (provider, provider_subject, email_snapshot, email_verified, display_name, status, token_version)
+        VALUES ('google', 'demo-google-sub-104', 'ayesha.personal@gmail.com', 1, 'Ayesha Rahman', 'pending_approval', 1)
+      `)
+      .run();
+    db.prepare(`
+      INSERT INTO access_requests (account_id, submitted_full_name, submitted_staff_ref, status)
+      VALUES (?, 'Mrs. Ayesha Rahman', 'STF-104', 'pending')
+    `).run(Number(sampleGoogleAccRes.lastInsertRowid));
 
     // 4. Academic Staff Authorizations (PR-005 Multi-Tier Leadership Authorizations)
     // Notice: itAdminUser has NO academic authorization record (enforcing segregation of duties)

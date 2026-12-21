@@ -17,9 +17,11 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   });
 }
 
+const initialColorScheme = localStorage.getItem('skoolsys_theme') === 'dark' ? 'dark' : 'light';
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <MantineProvider theme={skoolSysTheme} defaultColorScheme="light">
+    <MantineProvider theme={skoolSysTheme} defaultColorScheme={initialColorScheme}>
       <Notifications position="top-right" zIndex={2000} />
       <App />
     </MantineProvider>

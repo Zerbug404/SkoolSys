@@ -54,8 +54,8 @@ export function ensureCalendarSchema(targetDb: DatabaseSync = db): void {
         timetable_day_override IN ('monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday')
         OR timetable_day_override IS NULL
       ),
-      created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-      updated_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_by_user_id INTEGER REFERENCES staff(id) ON DELETE SET NULL,
+      updated_by_user_id INTEGER REFERENCES staff(id) ON DELETE SET NULL,
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
     );

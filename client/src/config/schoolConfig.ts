@@ -1,6 +1,6 @@
 /**
  * Kattankudy Central College — Official Institutional Configuration
- * Centralized school profile and identity baseline for SkoolSys v2.0.1 MVP.
+ * Centralized school profile and identity baseline for SkoolSys v2.0.3 MVP.
  *
  * Source: Ministry of Education (MOE) Sri Lanka Census No. 14145
  * National School Baseline (1AB) • Batticaloa Central Educational Zone
@@ -44,8 +44,8 @@ export const SCHOOL_PROFILE: SchoolProfile = {
   name: 'Kattankudy Central College',
   nameTamil: 'காத்தான்குடி மத்திய கல்லூரி',
   secondaryTitle: 'National School — Kattankudy',
-  systemTitle: 'SkoolSys v2.0.1 — School Management System',
-  systemVersion: '2.0.1-mvp',
+  systemTitle: 'SkoolSys v2.0.3 — School Management System',
+  systemVersion: '2.0.3-mvp',
   type: 'National School, 1AB',
   censusNo: '14145',
   address: {

@@ -748,10 +748,18 @@
   .attendance-actions {
     width: 100%;
     justify-content: stretch;
+    gap: 0.5rem;
   }
 
   .attendance-actions .btn {
     flex: 1 1 calc(50% - 0.5rem);
+    min-height: 44px;
+  }
+
+  .attendance-header-date,
+  .attendance-date-input {
+    width: 100%;
+    min-height: 38px;
   }
 
   .attendance-controls-row {
@@ -947,7 +955,7 @@
 .attendance-header-date {
   display: inline-flex;
   align-items: center;
-  background: #ffffff;
+  background: var(--bg-surface, #ffffff);
   border: 1px solid var(--border-color, #cbd5e1);
   border-radius: 7px;
   padding: 0 0.5rem;
@@ -960,7 +968,7 @@
   outline: none;
   font-size: 0.825rem;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--text-main, #1e293b);
   background: transparent;
   cursor: pointer;
   font-family: inherit;
@@ -972,7 +980,44 @@
   font-weight: 600;
   border-radius: 6px;
   border: 1px solid var(--border-color, #cbd5e1);
-  background: #ffffff;
-  color: #0f172a;
+  background: var(--bg-surface, #ffffff);
+  color: var(--text-main, #0f172a);
   cursor: pointer;
+}
+
+/* Dark Theme Adjustments */
+[data-theme="dark"] .att-class-card.submitted {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(34, 197, 94, 0.45);
+}
+
+[data-theme="dark"] .att-class-card.draft {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+[data-theme="dark"] .att-card-icon-box {
+  background-color: var(--primary-light);
+}
+
+[data-theme="dark"] .table-absence-reason-badge {
+  background: var(--absent-bg);
+  border-color: var(--absent-border);
+  color: #fca5a5;
+}
+
+[data-theme="dark"] .table-absence-reason-badge:hover {
+  background: rgba(239, 68, 68, 0.26);
+}
+
+[data-theme="dark"] .attendance-status-pill--draft {
+  background: var(--late-bg);
+  border-color: var(--late-border);
+  color: #fbbf24;
+}
+
+[data-theme="dark"] .attendance-status-pill--submitted {
+  background: var(--present-bg);
+  border-color: var(--present-border);
+  color: #34d399;
 }

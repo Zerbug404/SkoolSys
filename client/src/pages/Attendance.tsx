@@ -727,6 +727,9 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
     const mutationPayload: OfflineAttendanceMutation = {
       clientMutationId,
       schoolId: 'kcc',
+      accountId: user.accountId,
+      staffId: user.staffId ?? user.id,
+      linkId: user.linkId,
       userId: user.id,
       academicYearId,
       classId: selectedClassId,
@@ -1258,7 +1261,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
         <div className="att-hierarchy-container">
           <Paper p="xs" radius="md" withBorder className="att-guidance-card">
             <Group justify="space-between" align="center" wrap="wrap" gap="sm">
-              <Text fw={700} size="sm" c="#0f172a">
+              <Text fw={700} size="sm" c="var(--text-main)">
                 School Sections
               </Text>
 
@@ -1315,7 +1318,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                           }}
                         >
                           <Group justify="space-between" align="center" mb="xs">
-                            <Text fw={750} size="md" c="#0f172a">
+                            <Text fw={750} size="md" c="var(--text-main)">
                               {sec.name}
                             </Text>
                             {sec.grade_range && (
@@ -1398,7 +1401,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                           }}
                         >
                           <Group justify="space-between" align="center" mb="xs">
-                            <Text fw={750} size="md" c="#0f172a">
+                            <Text fw={750} size="md" c="var(--text-main)">
                               {sec.name}
                             </Text>
                             {sec.grade_range && (
@@ -1466,7 +1469,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                 </Button>
                 <ChevronRight size={14} color="#94a3b8" />
                 <Group gap={6} align="center">
-                  <Text fw={700} size="sm" c="#0f172a">
+                  <Text fw={700} size="sm" c="var(--text-main)">
                     {currentSection?.name || 'Section Classes'}
                   </Text>
                   {currentSection?.grade_range && (
@@ -1530,7 +1533,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                     }}
                   >
                     <Group justify="space-between" align="flex-start" mb="xs">
-                      <Text fw={750} size="lg" c="#0f172a">
+                      <Text fw={750} size="lg" c="var(--text-main)">
                         {cls.name}
                       </Text>
                       <Badge variant="light" color={isSubmitted ? 'green' : 'blue'} size="sm">
@@ -1539,7 +1542,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                     </Group>
 
                     <Text size="xs" c="dimmed" mb={4} lineClamp={1}>
-                      Teacher: <span style={{ color: '#334155', fontWeight: 600 }}>{cleanTeacher || 'Unassigned'}</span>
+                      Teacher: <span style={{ color: 'var(--text-main)', fontWeight: 600 }}>{cleanTeacher || 'Unassigned'}</span>
                     </Text>
 
                     <Text size="xs" c="dimmed" mb="md">
@@ -1606,7 +1609,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                   All Sections
                 </Button>
                 <ChevronRight size={14} color="#94a3b8" />
-                <Text fw={700} size="sm" c="#0f172a">
+                <Text fw={700} size="sm" c="var(--text-main)">
                   {currentSection?.name || 'Section'}
                 </Text>
                 <ChevronRight size={14} color="#94a3b8" />
@@ -1959,8 +1962,8 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
             {/* Header */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                <AlertTriangle size={26} color="#d97706" />
-                <h3 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0, color: '#92400e' }}>
+                <AlertTriangle size={26} color="var(--late)" />
+                <h3 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0, color: 'var(--late)' }}>
                   Student-by-Student Concurrency Conflict Resolution
                 </h3>
               </div>
@@ -1969,7 +1972,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                 <span className="badge" style={{ background: 'var(--bg-subtle)', padding: '0.25rem 0.5rem' }}>
                   Base Rev: <strong>{conflictModal.pendingMutation?.baseRevision ?? serverRevision}</strong>
                 </span>
-                <span className="badge" style={{ background: '#fef3c7', color: '#92400e', padding: '0.25rem 0.5rem' }}>
+                <span className="badge" style={{ background: 'var(--late-bg)', color: 'var(--late)', padding: '0.25rem 0.5rem' }}>
                   Server Rev: <strong>{conflictModal.latestServerRevision ?? (serverRevision + 1)}</strong>
                 </span>
               </div>
@@ -1984,9 +1987,9 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
             {conflictModal.concurrencyError && (
               <div
                 style={{
-                  background: '#fee2e2',
-                  border: '1px solid #ef4444',
-                  color: '#991b1b',
+                  background: 'var(--absent-bg)',
+                  border: '1px solid var(--absent-border)',
+                  color: 'var(--absent)',
                   padding: '0.65rem 0.85rem',
                   borderRadius: 'var(--radius-sm, 6px)',
                   fontSize: '0.825rem',
@@ -2067,8 +2070,8 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                 <thead style={{ position: 'sticky', top: 0, background: 'var(--bg-card, #ffffff)', zIndex: 10 }}>
                   <tr>
                     <th style={{ width: '22%' }}>Student</th>
-                    <th style={{ width: '25%', background: '#fef3c7' }}>Server Record (Rev {conflictModal.latestServerRevision})</th>
-                    <th style={{ width: '25%', background: '#e0e7ff' }}>Your Local Draft</th>
+                    <th style={{ width: '25%', background: 'var(--late-bg)' }}>Server Record (Rev {conflictModal.latestServerRevision})</th>
+                    <th style={{ width: '25%', background: 'var(--primary-light)' }}>Your Local Draft</th>
                     <th style={{ width: '28%', textAlign: 'center' }}>Chosen Resolution</th>
                   </tr>
                 </thead>
@@ -2080,7 +2083,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                         <tr
                           key={d.student_id}
                           style={{
-                            background: d.isDiff ? (d.chosen === 'server' ? '#fffbeb' : '#eef2ff') : 'transparent',
+                            background: d.isDiff ? (d.chosen === 'server' ? 'var(--late-bg)' : 'var(--primary-light)') : 'transparent',
                             borderBottom: '1px solid var(--border-color)'
                           }}
                         >
@@ -2092,9 +2095,9 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                                 <span
                                   className="badge"
                                   style={{
-                                    background: '#fee2e2',
-                                    color: '#991b1b',
-                                    border: '1px solid #ef4444',
+                                    background: 'var(--absent-bg)',
+                                    color: 'var(--absent)',
+                                    border: '1px solid var(--absent-border)',
                                     fontSize: '0.675rem',
                                     fontWeight: 700
                                   }}
@@ -2107,7 +2110,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                           </td>
 
                           {/* Server State */}
-                          <td style={{ background: 'rgba(254, 243, 199, 0.4)' }}>
+                          <td style={{ background: 'var(--late-bg)' }}>
                             <span
                               className={`badge att-status-${d.serverStatus}`}
                               style={{ textTransform: 'capitalize', fontWeight: 600 }}
@@ -2122,7 +2125,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                           </td>
 
                           {/* Local Draft State */}
-                          <td style={{ background: 'rgba(224, 231, 255, 0.4)' }}>
+                          <td style={{ background: 'var(--primary-light)' }}>
                             <span
                               className={`badge att-status-${d.localStatus}`}
                               style={{ textTransform: 'capitalize', fontWeight: 600 }}

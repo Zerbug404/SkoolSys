@@ -1,6 +1,15 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { db } from '../db/database.js';
+import { auditContextStorage } from '../utils/audit.js';
+import {
+  getActiveStaffAuthorizations,
+  hasAcademicStaffRole,
+  doesBandCoverGrade,
+  AcademicAuthRole,
+  GradeBand,
+  AcademicStaffAuthorization
+} from '../services/academicAuthorizationService.js';
 
 /**
  * Retrieves the cryptographic signing secret from the environment.
@@ -18,9 +27,23 @@ export function getJwtSecret(): string {
 }
 
 export type SystemRole = 'super_admin' | 'admin' | 'section_head' | 'teacher';
+export type SessionType = 'school' | 'restricted';
+
+export interface AuthAccountContext {
+  accountId: number;
+  provider: 'google' | 'legacy';
+  emailSnapshot: string | null;
+  displayName: string | null;
+  status: 'unlinked' | 'pending_approval' | 'active' | 'rejected' | 'revoked' | 'disabled';
+  tokenVersion: number;
+  linkId: number | null;
+}
 
 export interface AuthUser {
-  id: number;
+  id: number; // staff.id (preserved for compatibility across routes/permissions/history)
+  accountId: number;
+  linkId: number;
+  sessionType: 'school';
   username: string;
   email: string;
   full_name: string;
@@ -38,6 +61,7 @@ declare global {
   namespace Express {
     interface Request {
       user?: AuthUser;
+      authAccount?: AuthAccountContext;
     }
   }
 }
@@ -78,7 +102,6 @@ export function getUserAssignments(userId: number) {
     WHERE asa.user_id = ? AND asa.revoked_at IS NULL
   `).all(userId) as any[];
 
-  // Explicit section head assignments (Phase 1 / Migration 007)
   let sectionHeadSectionIds: number[] = [];
   try {
     const sHeads = db.prepare(`
@@ -111,9 +134,6 @@ export function getUserAssignments(userId: number) {
   };
 }
 
-/**
- * Record-Level Authorization Policy Checks (PR-003 & Phase 1)
- */
 export function canAccessSection(user: AuthUser, sectionId: number): boolean {
   if (isAdminRole(user.role)) return true;
   const assignments = getUserAssignments(user.id);
@@ -129,7 +149,6 @@ export function canAccessClass(user: AuthUser, classId: number): boolean {
   const assignments = getUserAssignments(user.id);
   if (assignments.assignedClassIds.includes(Number(classId))) return true;
 
-  // Check explicit section head assignment for the class's section
   try {
     const classSectionRow = db.prepare('SELECT section_id FROM classes WHERE id = ?').get(classId) as { section_id?: number } | undefined;
     if (classSectionRow?.section_id && assignments.sectionHeadSectionIds.includes(Number(classSectionRow.section_id))) {
@@ -137,7 +156,6 @@ export function canAccessClass(user: AuthUser, classId: number): boolean {
     }
   } catch {}
 
-  // Also check academic staff leadership appointments
   const classRow = db.prepare('SELECT academic_year_id, grade FROM classes WHERE id = ?').get(classId) as { academic_year_id: number; grade: number } | undefined;
   if (classRow && classRow.academic_year_id) {
     const auths = getActiveStaffAuthorizations(user.id, classRow.academic_year_id);
@@ -179,7 +197,6 @@ export function canAccessStudent(user: AuthUser, studentId: number): boolean {
   const assignments = getUserAssignments(user.id);
   if (assignments.assignedClassIds.includes(Number(enrollment.class_id))) return true;
 
-  // Also check academic staff leadership appointments
   if (enrollment.academic_year_id) {
     const auths = getActiveStaffAuthorizations(user.id, enrollment.academic_year_id);
     return auths.some(a =>
@@ -191,12 +208,129 @@ export function canAccessStudent(user: AuthUser, studentId: number): boolean {
   return false;
 }
 
+function loadLiveSchoolContext(decoded: any): {
+  ok: true;
+  user: AuthUser;
+  authAccount: AuthAccountContext;
+} | {
+  ok: false;
+  status: number;
+  error: string;
+  code?: string;
+} {
+  if (
+    !decoded ||
+    decoded.session_type !== 'school' ||
+    !Number.isInteger(Number(decoded.id)) ||
+    !Number.isInteger(Number(decoded.account_id)) ||
+    !Number.isInteger(Number(decoded.link_id))
+  ) {
+    return { ok: false, status: 401, error: 'Invalid or legacy session token. Please sign in again.', code: 'SESSION_UPGRADE_REQUIRED' };
+  }
+
+  const staffId = Number(decoded.id);
+  const accountId = Number(decoded.account_id);
+  const linkId = Number(decoded.link_id);
+
+  // 1. Reload account & check token_version
+  const account = db.prepare(`
+    SELECT id, provider, email_snapshot, display_name, status, token_version
+    FROM user_accounts
+    WHERE id = ?
+  `).get(accountId) as any;
+
+  if (!account) {
+    return { ok: false, status: 401, error: 'Authentication failed. Account no longer exists.' };
+  }
+
+  if (decoded.token_version === undefined || Number(decoded.token_version) !== Number(account.token_version)) {
+    return { ok: false, status: 401, error: 'Session has been revoked or invalidated. Please log in again.', code: 'SESSION_REVOKED' };
+  }
+
+  if (account.status === 'disabled') {
+    return { ok: false, status: 401, error: 'Authentication failed. Account has been disabled.', code: 'ACCOUNT_DISABLED' };
+  }
+  if (account.status === 'revoked') {
+    return { ok: false, status: 401, error: 'Access for this account has been revoked.', code: 'ACCOUNT_REVOKED' };
+  }
+  if (account.status !== 'active') {
+    return { ok: false, status: 403, error: 'Account is not active for school access.', code: 'ACCOUNT_NOT_ACTIVE' };
+  }
+
+  // 2. Reload link & confirm it is open and matches both account and staff
+  const link = db.prepare(`
+    SELECT id, account_id, staff_id, ended_at
+    FROM staff_account_links
+    WHERE id = ? AND account_id = ? AND staff_id = ?
+  `).get(linkId, accountId, staffId) as any;
+
+  if (!link || link.ended_at !== null) {
+    return { ok: false, status: 401, error: 'Account link has been closed or replaced. Please sign in again.', code: 'LINK_INACTIVE' };
+  }
+
+  // 3. Reload live staff record & role
+  const staff = db.prepare(`
+    SELECT s.id, s.full_name, s.role, s.is_active, s.contact_email, s.is_quarantined,
+           sp.staff_id as staff_code,
+           lc.username as legacy_username,
+           lc.must_change_password as legacy_must_change_password
+    FROM staff s
+    LEFT JOIN staff_profiles sp ON sp.user_id = s.id
+    LEFT JOIN legacy_credentials lc ON lc.account_id = ? AND lc.staff_id = s.id AND lc.is_enabled = 1
+    WHERE s.id = ?
+  `).get(accountId, staffId) as any;
+
+  if (!staff) {
+    return { ok: false, status: 401, error: 'Authentication failed. Staff record no longer exists.' };
+  }
+
+  if (Number(staff.is_quarantined || 0) === 1) {
+    return { ok: false, status: 403, error: 'Staff record is quarantined pending reconciliation.', code: 'STAFF_QUARANTINED' };
+  }
+
+  if (!staff.is_active || Number(staff.is_active) === 0) {
+    return { ok: false, status: 401, error: 'Authentication failed. Staff record has been deactivated.', code: 'USER_DEACTIVATED' };
+  }
+
+  const mustChangePassword = account.provider === 'legacy' ? Boolean(staff.legacy_must_change_password) : false;
+  const effectiveUsername =
+    staff.legacy_username ||
+    account.email_snapshot ||
+    (staff.staff_code ? String(staff.staff_code).toLowerCase() : `staff-${staff.id}`);
+
+  const user: AuthUser = {
+    id: Number(staff.id),
+    accountId: Number(account.id),
+    linkId: Number(link.id),
+    sessionType: 'school',
+    username: effectiveUsername,
+    email: staff.contact_email || account.email_snapshot || '',
+    full_name: staff.full_name,
+    role: staff.role,
+    account_status: 'verified',
+    must_change_password: mustChangePassword,
+    token_version: Number(account.token_version)
+  };
+
+  const authAccount: AuthAccountContext = {
+    accountId: Number(account.id),
+    provider: account.provider,
+    emailSnapshot: account.email_snapshot || null,
+    displayName: account.display_name || null,
+    status: account.status,
+    tokenVersion: Number(account.token_version),
+    linkId: Number(link.id)
+  };
+
+  return { ok: true, user, authAccount };
+}
+
 /**
- * Authentication Middleware
- * 1. Cryptographically verifies JWT using strictly validated secret.
- * 2. Queries database on EVERY request to verify account is active (is_active = 1).
- * 3. Enforces token versioning to reject revoked or invalidated sessions immediately.
- * 4. Rehydrates live user role directly from database to eliminate stale JWT role elevation.
+ * School Session Authentication Middleware
+ * 1. Cryptographically verifies JWT and enforces session_type = 'school'.
+ * 2. Reloads user_accounts, active staff_account_links, and active staff on EVERY request.
+ * 3. Enforces account.token_version strictly to invalidate closed/revoked/replaced sessions immediately.
+ * 4. Rehydrates live staff role directly from database (never trusts cached JWT role claims).
  */
 export function requireAuth(req: Request, res: Response, next: NextFunction) {
   const authHeader = req.headers.authorization;
@@ -208,59 +342,17 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   const token = authHeader.split(' ')[1];
   try {
     const decoded = jwt.verify(token, getJwtSecret()) as any;
+    const loaded = loadLiveSchoolContext(decoded);
 
-    if (!decoded || !decoded.id) {
-      res.status(401).json({ error: 'Invalid session token payload.' });
-      return;
-    }
-
-    // Server-side active & verification check + role rehydration on EVERY request
-    const user = db.prepare(`
-      SELECT id, username, email, full_name, role, is_active, account_status, must_change_password, token_version
-      FROM users
-      WHERE id = ?
-    `).get(decoded.id) as any;
-
-    if (!user) {
-      res.status(401).json({ error: 'Authentication failed. Account no longer exists.' });
-      return;
-    }
-
-    if (user.account_status === 'pending_verification') {
-      res.status(403).json({
-        error: 'Your account is pending administrator verification.',
-        code: 'ACCOUNT_PENDING_VERIFICATION'
+    if (!loaded.ok) {
+      res.status(loaded.status).json({
+        error: loaded.error,
+        ...(loaded.code ? { code: loaded.code } : {})
       });
       return;
     }
 
-    if (user.account_status === 'rejected') {
-      res.status(403).json({
-        error: 'Your registration was rejected by school administration.',
-        code: 'ACCOUNT_REJECTED'
-      });
-      return;
-    }
-
-    if (!user.is_active || user.is_active === 0 || user.account_status !== 'verified') {
-      res.status(401).json({
-        error: 'Authentication failed. Account has been deactivated.',
-        code: 'USER_DEACTIVATED'
-      });
-      return;
-    }
-
-    // Token version check (revocation check)
-    if (decoded.token_version !== undefined && user.token_version !== undefined) {
-      if (decoded.token_version !== user.token_version) {
-        res.status(401).json({ error: 'Session has been revoked or invalidated. Please log in again.' });
-        return;
-      }
-    }
-
-    // Enforce temporary password change before accessing protected endpoints
-    const mustChangePassword = Boolean(user.must_change_password);
-    if (mustChangePassword) {
+    if (loaded.user.must_change_password) {
       const requestPath = `${req.baseUrl || ''}${req.path || ''}`.toLowerCase();
       const allowedWhileTemp = [
         '/api/auth/me',
@@ -277,20 +369,110 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
       }
     }
 
-    // Always rehydrate req.user from live server records to prevent stale JWT claims
-    req.user = {
-      id: user.id,
-      username: user.username,
-      email: user.email,
-      full_name: user.full_name,
-      role: user.role,
-      account_status: user.account_status,
-      must_change_password: mustChangePassword,
-      token_version: user.token_version
-    };
+    req.user = loaded.user;
+    req.authAccount = loaded.authAccount;
 
-    next();
-  } catch (err: any) {
+    auditContextStorage.run(
+      {
+        accountId: loaded.authAccount.accountId,
+        staffId: loaded.user.id,
+        linkId: loaded.user.linkId
+      },
+      next
+    );
+  } catch {
+    res.status(401).json({ error: 'Invalid or expired session token.' });
+  }
+}
+
+/**
+ * Restricted / Onboarding Session Middleware
+ * Used strictly for /auth/access, /auth/access-requests, /auth/activate, and /auth/logout.
+ * Accepts both restricted onboarding tokens and active school tokens.
+ */
+export function requireAccessSession(req: Request, res: Response, next: NextFunction) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Authentication required. Token missing.' });
+    return;
+  }
+
+  const token = authHeader.split(' ')[1];
+  try {
+    const decoded = jwt.verify(token, getJwtSecret()) as any;
+    if (
+      !decoded ||
+      !['restricted', 'school'].includes(decoded.session_type) ||
+      !Number.isInteger(Number(decoded.account_id))
+    ) {
+      res.status(401).json({ error: 'Invalid session token payload.' });
+      return;
+    }
+
+    const accountId = Number(decoded.account_id);
+    const account = db.prepare(`
+      SELECT id, provider, email_snapshot, display_name, status, token_version
+      FROM user_accounts
+      WHERE id = ?
+    `).get(accountId) as any;
+
+    if (!account) {
+      res.status(401).json({ error: 'Account no longer exists.' });
+      return;
+    }
+
+    if (decoded.token_version === undefined || Number(decoded.token_version) !== Number(account.token_version)) {
+      res.status(401).json({ error: 'Session has been revoked or invalidated. Please sign in again.', code: 'SESSION_REVOKED' });
+      return;
+    }
+
+    if (account.status === 'disabled') {
+      res.status(401).json({ error: 'Account has been disabled.', code: 'ACCOUNT_DISABLED' });
+      return;
+    }
+
+    if (decoded.session_type === 'school') {
+      const loaded = loadLiveSchoolContext(decoded);
+      if (!loaded.ok) {
+        res.status(loaded.status).json({
+          error: loaded.error,
+          ...(loaded.code ? { code: loaded.code } : {})
+        });
+        return;
+      }
+      req.user = loaded.user;
+      req.authAccount = loaded.authAccount;
+      auditContextStorage.run(
+        {
+          accountId: loaded.authAccount.accountId,
+          staffId: loaded.user.id,
+          linkId: loaded.user.linkId
+        },
+        next
+      );
+      return;
+    }
+
+    const authAccount: AuthAccountContext = {
+      accountId: Number(account.id),
+      provider: account.provider,
+      emailSnapshot: account.email_snapshot || null,
+      displayName: account.display_name || null,
+      status: account.status,
+      tokenVersion: Number(account.token_version),
+      linkId: null
+    };
+    req.authAccount = authAccount;
+
+    auditContextStorage.run(
+      {
+        accountId: authAccount.accountId,
+        staffId: null,
+        linkId: null
+      },
+      next
+    );
+  } catch {
     res.status(401).json({ error: 'Invalid or expired session token.' });
   }
 }
@@ -311,15 +493,6 @@ export function requireRole(allowedRoles: string[]) {
   };
 }
 
-import {
-  getActiveStaffAuthorizations,
-  hasAcademicStaffRole,
-  doesBandCoverGrade,
-  AcademicAuthRole,
-  GradeBand,
-  AcademicStaffAuthorization
-} from '../services/academicAuthorizationService.js';
-
 export {
   getActiveStaffAuthorizations,
   hasAcademicStaffRole,
@@ -327,13 +500,6 @@ export {
 };
 export type { AcademicAuthRole, GradeBand, AcademicStaffAuthorization };
 
-/**
- * Middleware requiring active academic staff appointment.
- * STRICT ENFORCEMENT:
- * - Requires explicit academic year scope; never falls back to an unscoped or cross-year check.
- * - If grade scope is provided, verifies that the user's appointment covers the grade band.
- * - Base admin alone does not bypass without an active academic appointment for that scope.
- */
 export function requireAcademicStaffRole(
   allowedRoles: AcademicAuthRole[],
   getScope: (req: Request) => { academicYearId: number; grade?: number } | number | undefined
@@ -373,5 +539,3 @@ export function requireAcademicStaffRole(
     next();
   };
 }
-
-

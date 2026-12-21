@@ -2,7 +2,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import bcrypt from 'bcryptjs';
-import { setupIsolatedTestDb, teardownIsolatedTestDb, TestFixtureData } from './helpers/testDb.js';
+import { setupIsolatedTestDb, teardownIsolatedTestDb, createTestStaffLogin, TestFixtureData } from './helpers/testDb.js';
 import { startTestServer, TestServerInstance } from './helpers/testServer.js';
 import { db, closeDatabase } from '../src/db/database.js';
 import { runMigration007, TARGET_SCHEMA_VERSION } from '../src/db/migrations/007_school_sections_and_assignments.js';
@@ -43,19 +43,30 @@ describe('Phase 1: School Sections, Class Assignments & Multi-Head/Teacher Scopi
     const pass = 'TeacherPass123!';
     const passHash = bcrypt.hashSync(pass, salt);
 
-    const insertUser = db.prepare(`
-      INSERT INTO users (username, email, password_hash, full_name, role, is_active)
-      VALUES (?, ?, ?, ?, ?, 1)
-    `);
-
-    const shRes = insertUser.run('sh_user_test', 'sh@test.local', passHash, 'Section Head One', 'section_head');
-    const shId = Number(shRes.lastInsertRowid);
-
-    const dualRes = insertUser.run('dual_user_test', 'dual@test.local', passHash, 'Dual Role Teacher', 'teacher');
-    const dualId = Number(dualRes.lastInsertRowid);
-
-    const regRes = insertUser.run('reg_teacher_test', 'reg@test.local', passHash, 'Regular Teacher', 'teacher');
-    const regId = Number(regRes.lastInsertRowid);
+    const shId = createTestStaffLogin(db, {
+      username: 'sh_user_test',
+      email: 'sh@test.local',
+      passwordHash: passHash,
+      fullName: 'Section Head One',
+      role: 'section_head',
+      staffCode: 'SH-TEST-1'
+    }).staffId;
+    const dualId = createTestStaffLogin(db, {
+      username: 'dual_user_test',
+      email: 'dual@test.local',
+      passwordHash: passHash,
+      fullName: 'Dual Role Teacher',
+      role: 'teacher',
+      staffCode: 'DUAL-TEST-1'
+    }).staffId;
+    const regId = createTestStaffLogin(db, {
+      username: 'reg_teacher_test',
+      email: 'reg@test.local',
+      passwordHash: passHash,
+      fullName: 'Regular Teacher',
+      role: 'teacher',
+      staffCode: 'REG-TEST-1'
+    }).staffId;
 
     // Login each user
     const login = async (username: string) => {
@@ -543,8 +554,8 @@ describe('Phase 1: School Sections, Class Assignments & Multi-Head/Teacher Scopi
       const classCount = db.prepare('SELECT count(*) as c FROM classes').get() as any;
       assert.ok(classCount.c >= 2, 'Classes must be preserved');
 
-      const userCount = db.prepare('SELECT count(*) as c FROM users').get() as any;
-      assert.ok(userCount.c >= 4, 'Users must be preserved');
+      const userCount = db.prepare('SELECT count(*) as c FROM staff').get() as any;
+      assert.ok(userCount.c >= 4, 'Staff must be preserved');
 
       const enrollmentCount = db.prepare('SELECT count(*) as c FROM enrollments').get() as any;
       assert.ok(enrollmentCount.c >= 2, 'Enrollments must be preserved');

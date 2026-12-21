@@ -119,7 +119,7 @@ router.get('/overview', requireAuth, (req, res) => {
         SELECT c.id, c.name, c.grade, c.class_teacher_id,
                u.full_name as class_teacher_name
         FROM classes c
-        LEFT JOIN users u ON c.class_teacher_id = u.id
+        LEFT JOIN staff u ON c.class_teacher_id = u.id
         WHERE c.section_id = ?
         ORDER BY c.grade ASC, c.name ASC
       `).all(sec.id) as any[];
@@ -131,9 +131,9 @@ router.get('/overview', requireAuth, (req, res) => {
         if (activePeriod) {
           statusRecord = db.prepare(`
             SELECT cps.id, cps.status, cps.activity_note, cps.revision, cps.updated_at,
-                   u.full_name as recorded_by_name, u.username as recorded_by_username
+                   u.full_name as recorded_by_name, u.full_name as recorded_by_username
             FROM classroom_period_statuses cps
-            JOIN users u ON cps.recorded_by_user_id = u.id
+            JOIN staff u ON cps.recorded_by_user_id = u.id
             WHERE cps.class_id = ? AND cps.school_date = ? AND cps.period_number = ?
           `).get(cls.id, activeDate, activePeriod) as any;
         }
@@ -181,7 +181,7 @@ router.get('/overview', requireAuth, (req, res) => {
         SELECT c.id, c.name, c.grade, c.class_teacher_id,
                u.full_name as class_teacher_name
         FROM classes c
-        LEFT JOIN users u ON c.class_teacher_id = u.id
+        LEFT JOIN staff u ON c.class_teacher_id = u.id
         WHERE c.section_id IS NULL
         ORDER BY c.grade ASC, c.name ASC
       `).all() as any[];
@@ -193,7 +193,7 @@ router.get('/overview', requireAuth, (req, res) => {
             SELECT cps.id, cps.status, cps.activity_note, cps.revision, cps.updated_at,
                    u.full_name as recorded_by_name
             FROM classroom_period_statuses cps
-            JOIN users u ON cps.recorded_by_user_id = u.id
+            JOIN staff u ON cps.recorded_by_user_id = u.id
             WHERE cps.class_id = ? AND cps.school_date = ? AND cps.period_number = ?
           `).get(cls.id, activeDate, activePeriod) as any;
         }
@@ -337,7 +337,7 @@ router.post('/record', requireAuth, (req, res) => {
       SELECT cps.id, cps.status, cps.revision, cps.activity_note, cps.updated_at,
              u.full_name as recorded_by_name
       FROM classroom_period_statuses cps
-      JOIN users u ON cps.recorded_by_user_id = u.id
+      JOIN staff u ON cps.recorded_by_user_id = u.id
       WHERE cps.class_id = ? AND cps.school_date = ? AND cps.period_number = ?
     `).get(cId, targetDate, targetPeriod) as any;
 
@@ -374,18 +374,19 @@ router.post('/record', requireAuth, (req, res) => {
           status = ?,
           activity_note = ?,
           recorded_by_user_id = ?,
+          recorded_by_account_id = ?,
           revision = ?,
           updated_at = datetime('now')
         WHERE id = ?
-      `).run(status, cleanNote, user.id, newRevision, existing.id);
+      `).run(status, cleanNote, user.id, user.accountId ?? null, newRevision, existing.id);
       statusId = existing.id;
     } else {
       newRevision = 1;
       const insRes = db.prepare(`
         INSERT INTO classroom_period_statuses (
-          class_id, school_date, period_number, status, activity_note, recorded_by_user_id, revision
-        ) VALUES (?, ?, ?, ?, ?, ?, 1)
-      `).run(cId, targetDate, targetPeriod, status, cleanNote, user.id);
+          class_id, school_date, period_number, status, activity_note, recorded_by_user_id, recorded_by_account_id, revision
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+      `).run(cId, targetDate, targetPeriod, status, cleanNote, user.id, user.accountId ?? null);
       statusId = Number(insRes.lastInsertRowid);
     }
 
@@ -677,7 +678,7 @@ router.get('/export', requireAuth, (req, res) => {
       classes = db.prepare(`
         SELECT c.id, c.name, c.grade, c.section_id, u.full_name as class_teacher_name
         FROM classes c
-        LEFT JOIN users u ON c.class_teacher_id = u.id
+        LEFT JOIN staff u ON c.class_teacher_id = u.id
         WHERE c.section_id IN (${placeholders})
         ORDER BY c.grade ASC, c.name ASC
       `).all(...sectionIds) as typeof classes;
@@ -687,7 +688,7 @@ router.get('/export', requireAuth, (req, res) => {
       const unassigned = db.prepare(`
         SELECT c.id, c.name, c.grade, c.section_id, u.full_name as class_teacher_name
         FROM classes c
-        LEFT JOIN users u ON c.class_teacher_id = u.id
+        LEFT JOIN staff u ON c.class_teacher_id = u.id
         WHERE c.section_id IS NULL
         ORDER BY c.grade ASC, c.name ASC
       `).all() as typeof classes;
@@ -698,7 +699,7 @@ router.get('/export', requireAuth, (req, res) => {
       SELECT cps.class_id, cps.school_date, cps.period_number, cps.status, cps.activity_note,
              cps.revision, cps.updated_at, u.full_name as recorded_by_name
       FROM classroom_period_statuses cps
-      JOIN users u ON cps.recorded_by_user_id = u.id
+      JOIN staff u ON cps.recorded_by_user_id = u.id
       WHERE cps.school_date >= ? AND cps.school_date <= ?
     `;
     const statusParams: Array<string | number> = [rangeStart, rangeEnd];

@@ -1,7 +1,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import bcrypt from 'bcryptjs';
-import { setupIsolatedTestDb, teardownIsolatedTestDb, TestFixtureData } from './helpers/testDb.js';
+import { setupIsolatedTestDb, teardownIsolatedTestDb, createTestStaffLogin, TestFixtureData } from './helpers/testDb.js';
 import { startTestServer, TestServerInstance } from './helpers/testServer.js';
 import { db, closeDatabase } from '../src/db/database.js';
 
@@ -67,15 +67,38 @@ describe('Phase 2: Section Head Access Correction & Class Management Tests', () 
     const pass = 'SchoolPassword123!';
     const passHash = bcrypt.hashSync(pass, salt);
 
-    const insertUser = db.prepare(`
-      INSERT INTO users (username, email, password_hash, full_name, role, is_active)
-      VALUES (?, ?, ?, ?, ?, 1)
-    `);
-
-    const sh1Id = Number(insertUser.run('sh_single_p2', 'sh1@test.local', passHash, 'Single Section Head', 'section_head').lastInsertRowid);
-    const shMultiId = Number(insertUser.run('sh_multi_p2', 'shmulti@test.local', passHash, 'Multi Section Head', 'section_head').lastInsertRowid);
-    const dualId = Number(insertUser.run('dual_role_p2', 'dual@test.local', passHash, 'Dual Role Teacher', 'teacher').lastInsertRowid);
-    const tOnlyId = Number(insertUser.run('teacher_only_p2', 'tonly@test.local', passHash, 'Teacher Only', 'teacher').lastInsertRowid);
+    const sh1Id = createTestStaffLogin(db, {
+      username: 'sh_single_p2',
+      email: 'sh1@test.local',
+      passwordHash: passHash,
+      fullName: 'Single Section Head',
+      role: 'section_head',
+      staffCode: 'SH-S-P2'
+    }).staffId;
+    const shMultiId = createTestStaffLogin(db, {
+      username: 'sh_multi_p2',
+      email: 'shmulti@test.local',
+      passwordHash: passHash,
+      fullName: 'Multi Section Head',
+      role: 'section_head',
+      staffCode: 'SH-M-P2'
+    }).staffId;
+    const dualId = createTestStaffLogin(db, {
+      username: 'dual_role_p2',
+      email: 'dual@test.local',
+      passwordHash: passHash,
+      fullName: 'Dual Role Teacher',
+      role: 'teacher',
+      staffCode: 'DUAL-P2'
+    }).staffId;
+    const tOnlyId = createTestStaffLogin(db, {
+      username: 'teacher_only_p2',
+      email: 'tonly@test.local',
+      passwordHash: passHash,
+      fullName: 'Teacher Only',
+      role: 'teacher',
+      staffCode: 'TONLY-P2'
+    }).staffId;
 
     // 5. Assign Section Heads
     const insSectionHead = db.prepare(`
@@ -318,13 +341,14 @@ describe('Phase 2: Section Head Access Correction & Class Management Tests', () 
       db.prepare('UPDATE classes SET class_teacher_id = ? WHERE id = ?').run(teacherOnlyUser.id, classInSec1Id);
 
       // Create another teacher strictly inside Section 2
-      const passHash = bcrypt.hashSync('TestPass123!', 8);
-      const sec2TeacherId = Number(
-        db.prepare(`
-          INSERT INTO users (username, email, password_hash, full_name, role, is_active, account_status)
-          VALUES ('t_sec2_only', 'tsec2@kcc.local', ?, 'Teacher Sec 2 Only', 'teacher', 1, 'verified')
-        `).run(passHash).lastInsertRowid
-      );
+      const sec2TeacherId = createTestStaffLogin(db, {
+        username: 't_sec2_only',
+        email: 'tsec2@kcc.local',
+        fullName: 'Teacher Sec 2 Only',
+        role: 'teacher',
+        staffCode: 'T-SEC2-ONLY',
+        skipAccount: true
+      }).staffId;
       db.prepare('UPDATE classes SET class_teacher_id = ? WHERE id = ?').run(sec2TeacherId, classInSec2Id);
 
       // Section Head 1 lists staff -> gets Section 1 staff, never Section 2-only staff

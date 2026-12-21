@@ -12,7 +12,8 @@ import {
   ChevronRight,
   Activity,
   Settings,
-  UserCircle
+  UserCircle,
+  UserCheck
 } from 'lucide-react';
 import { Tooltip } from '@mantine/core';
 import { isUserClassTeacher, isUserAdmin, isUserSectionHead, getRoleDisplayLabel } from '../utils/authUtils';
@@ -252,6 +253,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
               <button
                 type="button"
+                className={navClass('user-management')}
+                onClick={() => handleNav('user-management')}
+                aria-current={currentTab === 'user-management' ? 'page' : undefined}
+                data-tooltip="User Management"
+                title={isCollapsed ? 'User Management' : undefined}
+              >
+                <UserCheck size={18} aria-hidden="true" />
+                <span className="nav-item-label">User Management</span>
+              </button>
+
+              <button
+                type="button"
                 className={navClass('admin')}
                 onClick={() => handleNav('admin')}
                 aria-current={currentTab === 'admin' ? 'page' : undefined}
@@ -259,7 +272,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 title={isCollapsed ? 'School Administration' : undefined}
               >
                 <ShieldCheck size={18} aria-hidden="true" />
-                <span className="nav-item-label">User & Role Management</span>
+                <span className="nav-item-label">School Administration</span>
               </button>
 
               <button

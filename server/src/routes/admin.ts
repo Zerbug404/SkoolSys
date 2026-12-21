@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
-import crypto from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { db, ensureStaffProfileMetaColumns } from '../db/database.js';
-import { requireAuth, requireRole, SystemRole, isAdminRole } from '../middleware/auth.js';
-import { logAudit } from '../utils/audit.js';
-import { runSeed } from '../db/seed.js';
+import { requireAuth, requireRole, SystemRole } from '../middleware/auth.js';
+import { logAudit, logAuditTx } from '../utils/audit.js';
+import { isLegacyPasswordLoginEnabled } from '../config/authConfig.js';
 import {
   grantAcademicAuthorization,
   revokeAcademicAuthorization,
@@ -13,7 +13,6 @@ import {
 } from '../services/academicAuthorizationService.js';
 import {
   StaffServiceError,
-  generateSecureTemporaryPassword,
   assertCanManageTargetAccount,
   getEnrichedStaffRecord,
   syncStaffAccessTx,
@@ -29,65 +28,39 @@ const router = Router();
 // Require Admin (Principal) or Super Admin (Developer) for all admin routes
 router.use(requireAuth, requireRole(['admin', 'super_admin']));
 
-// List All System Users (User Role Management — includes Super Admin, Admin, Sectional Head, Teacher)
-router.get('/users', (req, res) => {
-  const { account_status, role, search } = req.query;
-
-  let query = `
-    SELECT u.id, u.username, u.email, u.full_name, u.role, u.is_active,
-           u.account_status, u.must_change_password, u.last_login_at,
-           u.verified_at, u.rejected_at, u.rejection_reason,
-           u.suspended_at, u.suspension_reason, u.created_at,
-           sp.staff_id, sp.phone_number, sp.description,
-           verifier.full_name as verified_by_name
-    FROM users u
-    LEFT JOIN staff_profiles sp ON u.id = sp.user_id
-    LEFT JOIN users verifier ON u.verified_by_user_id = verifier.id
-    WHERE 1=1
+function countOtherFunctioningAdmins(
+  txDb: DatabaseSync,
+  options: { excludeAccountId?: number; excludeStaffId?: number; targetRole?: 'admin' | 'super_admin' }
+): number {
+  let sql = `
+    SELECT COUNT(DISTINCT s.id) as cnt
+    FROM staff s
+    JOIN staff_account_links sal ON sal.staff_id = s.id AND sal.ended_at IS NULL
+    JOIN user_accounts ua ON ua.id = sal.account_id
+    WHERE s.role IN ('admin', 'super_admin')
+      AND s.is_active = 1
+      AND s.is_quarantined = 0
+      AND ua.status = 'active'
   `;
   const params: any[] = [];
-
-  if (account_status && typeof account_status === 'string' && account_status !== 'all') {
-    query += ' AND u.account_status = ?';
-    params.push(account_status);
+  if (options.targetRole) {
+    sql += ' AND s.role = ?';
+    params.push(options.targetRole);
   }
-
-  if (role && typeof role === 'string' && role !== 'all') {
-    query += ' AND u.role = ?';
-    params.push(role);
+  if (options.excludeAccountId !== undefined) {
+    sql += ' AND ua.id != ?';
+    params.push(options.excludeAccountId);
   }
-
-  if (search && typeof search === 'string' && search.trim()) {
-    const term = `%${search.trim().toLowerCase()}%`;
-    query += ` AND (
-      LOWER(u.full_name) LIKE ? OR LOWER(u.email) LIKE ? OR
-      LOWER(u.username) LIKE ? OR LOWER(COALESCE(sp.staff_id, '')) LIKE ?
-    )`;
-    params.push(term, term, term, term);
+  if (options.excludeStaffId !== undefined) {
+    sql += ' AND s.id != ?';
+    params.push(options.excludeStaffId);
   }
-
-  query += `
-    ORDER BY
-      CASE u.role
-        WHEN 'super_admin' THEN 1
-        WHEN 'admin' THEN 2
-        WHEN 'section_head' THEN 3
-        WHEN 'teacher' THEN 4
-        ELSE 5
-      END ASC,
-      u.full_name ASC
-  `;
-
-  const users = (db.prepare(query).all(...params) as any[]).map((u) => ({
-    ...u,
-    must_change_password: Boolean(u.must_change_password)
-  }));
-  res.json({ users });
-});
+  const row = txDb.prepare(sql).get(...params) as { cnt: number } | undefined;
+  return Number(row?.cnt || 0);
+}
 
 /**
- * Institutional Password Policy Validator
- * Enforces minimum 8 characters with both letters and numbers.
+ * Institutional Password Policy Validator (kept for legacy transition/testing compatibility)
  */
 export function validatePasswordStrength(password: string): { valid: boolean; error?: string } {
   if (!password || typeof password !== 'string') {
@@ -104,12 +77,839 @@ export function validatePasswordStrength(password: string): { valid: boolean; er
 
 const VALID_SYSTEM_ROLES: SystemRole[] = ['super_admin', 'admin', 'section_head', 'teacher'];
 
-// Create User (Direct Administrative Provisioning)
+// ==========================================
+// GOOGLE ACCESS REQUESTS & ACCOUNT LINKING (USER MANAGEMENT)
+// ==========================================
+
+router.get('/access-requests', (req, res) => {
+  const { status = 'pending', search } = req.query;
+
+  let query = `
+    SELECT ar.id, ar.account_id, ar.submitted_full_name, ar.submitted_staff_ref,
+           ar.status, ar.submitted_at, ar.reviewed_at,
+           ar.reviewed_by_account_id, ar.reviewed_by_staff_id,
+           ar.selected_staff_id, ar.decision_mode, ar.replaced_link_id,
+           ar.reason, ar.internal_notes,
+           ua.provider, ua.provider_subject, ua.email_snapshot, ua.email_verified,
+           ua.display_name, ua.status as account_status, ua.last_login_at,
+           reviewer.full_name as reviewed_by_name,
+           selected_staff.full_name as selected_staff_name,
+           selected_staff.role as selected_staff_role,
+           sp_sel.staff_id as selected_staff_code
+    FROM access_requests ar
+    JOIN user_accounts ua ON ua.id = ar.account_id
+    LEFT JOIN staff reviewer ON reviewer.id = ar.reviewed_by_staff_id
+    LEFT JOIN staff selected_staff ON selected_staff.id = ar.selected_staff_id
+    LEFT JOIN staff_profiles sp_sel ON sp_sel.user_id = selected_staff.id
+    WHERE 1=1
+  `;
+  const params: any[] = [];
+
+  if (status && typeof status === 'string' && status !== 'all') {
+    query += ' AND ar.status = ?';
+    params.push(status);
+  }
+
+  if (search && typeof search === 'string' && search.trim()) {
+    const term = `%${search.trim().toLowerCase()}%`;
+    query += ` AND (
+      LOWER(ar.submitted_full_name) LIKE ? OR
+      LOWER(COALESCE(ar.submitted_staff_ref, '')) LIKE ? OR
+      LOWER(COALESCE(ua.email_snapshot, '')) LIKE ? OR
+      LOWER(COALESCE(ua.display_name, '')) LIKE ?
+    )`;
+    params.push(term, term, term, term);
+  }
+
+  query += `
+    ORDER BY
+      CASE ar.status WHEN 'pending' THEN 1 WHEN 'rejected' THEN 2 WHEN 'approved' THEN 3 ELSE 4 END ASC,
+      ar.submitted_at DESC,
+      ar.id DESC
+  `;
+
+  const rows = db.prepare(query).all(...params) as any[];
+
+  // Compute duplicate-name warnings and candidate hints (never auto-links)
+  const allStaff = db
+    .prepare(
+      `SELECT s.id, s.full_name, s.role, s.is_active, sp.staff_id as staff_code
+       FROM staff s
+       LEFT JOIN staff_profiles sp ON sp.user_id = s.id
+       WHERE s.is_quarantined = 0`
+    )
+    .all() as Array<{ id: number; full_name: string; role: string; is_active: number; staff_code: string | null }>;
+
+  const nameCounts = new Map<string, number>();
+  for (const s of allStaff) {
+    const key = s.full_name.trim().toLowerCase();
+    nameCounts.set(key, (nameCounts.get(key) || 0) + 1);
+  }
+
+  const enriched = rows.map((r) => {
+    const submittedKey = String(r.submitted_full_name || '').trim().toLowerCase();
+    const submittedRef = String(r.submitted_staff_ref || '').trim().toLowerCase();
+    const matchingCandidates = allStaff.filter((s) => {
+      const nameMatch = s.full_name.trim().toLowerCase() === submittedKey || (submittedKey.length >= 3 && s.full_name.toLowerCase().includes(submittedKey));
+      const refMatch = Boolean(submittedRef && s.staff_code && s.staff_code.trim().toLowerCase() === submittedRef);
+      return nameMatch || refMatch;
+    });
+    const duplicateNameWarning =
+      (nameCounts.get(submittedKey) || 0) > 1 ||
+      matchingCandidates.length > 1;
+
+    return {
+      ...r,
+      duplicateNameWarning,
+      matchingStaffCandidates: matchingCandidates.slice(0, 5)
+    };
+  });
+
+  res.json({ requests: enriched });
+});
+
+router.post('/access-requests/:id/approve', (req, res) => {
+  const requestId = Number(req.params.id);
+  const staffId = Number(req.body?.staffId ?? req.body?.staff_id);
+  const mode = String(req.body?.mode || '').trim();
+  const oldLinkIdRaw = req.body?.oldLinkId ?? req.body?.old_link_id;
+  const oldLinkId = oldLinkIdRaw !== undefined && oldLinkIdRaw !== null && oldLinkIdRaw !== '' ? Number(oldLinkIdRaw) : null;
+  const internalNotes =
+    typeof req.body?.internalNotes === 'string' && req.body.internalNotes.trim()
+      ? req.body.internalNotes.trim().slice(0, 500)
+      : null;
+
+  if (!Number.isInteger(requestId) || requestId <= 0) {
+    res.status(400).json({ error: 'Valid request ID is required.' });
+    return;
+  }
+  if (!Number.isInteger(staffId) || staffId <= 0) {
+    res.status(400).json({ error: 'A valid target staffId must be selected.' });
+    return;
+  }
+  if (mode !== 'add' && mode !== 'replace') {
+    res.status(400).json({ error: 'Approval mode must be "add" or "replace".' });
+    return;
+  }
+  if (mode === 'replace' && (!oldLinkId || !Number.isInteger(oldLinkId) || oldLinkId <= 0)) {
+    res.status(400).json({
+      error: 'Replacing an existing login requires explicitly selecting oldLinkId.',
+      code: 'OLD_LINK_ID_REQUIRED'
+    });
+    return;
+  }
+
+  try {
+    db.exec('BEGIN IMMEDIATE;');
+
+    // 1. Re-verify actor authorization inside write transaction
+    const actorStaff = db
+      .prepare('SELECT id, full_name, role, is_active, is_quarantined FROM staff WHERE id = ?')
+      .get(req.user!.id) as any;
+    const actorAccount = db
+      .prepare('SELECT id, status FROM user_accounts WHERE id = ?')
+      .get(req.authAccount!.accountId) as any;
+
+    if (
+      !actorStaff ||
+      actorStaff.is_active !== 1 ||
+      Number(actorStaff.is_quarantined || 0) === 1 ||
+      !['admin', 'super_admin'].includes(actorStaff.role) ||
+      !actorAccount ||
+      actorAccount.status !== 'active'
+    ) {
+      db.exec('ROLLBACK;');
+      res.status(403).json({ error: 'Administrator authorization is no longer active.' });
+      return;
+    }
+
+    // 2. Load pending request
+    const requestRow = db.prepare('SELECT * FROM access_requests WHERE id = ?').get(requestId) as any;
+    if (!requestRow) {
+      db.exec('ROLLBACK;');
+      res.status(404).json({ error: 'Access request not found.' });
+      return;
+    }
+    if (requestRow.status !== 'pending') {
+      db.exec('ROLLBACK;');
+      res.status(409).json({
+        error: `Access request was already decided (${requestRow.status}).`,
+        code: 'REQUEST_ALREADY_DECIDED'
+      });
+      return;
+    }
+
+    // 3. Load applicant account
+    const applicantAccount = db.prepare('SELECT * FROM user_accounts WHERE id = ?').get(requestRow.account_id) as any;
+    if (!applicantAccount) {
+      db.exec('ROLLBACK;');
+      res.status(404).json({ error: 'Applicant account not found.' });
+      return;
+    }
+    if (applicantAccount.status === 'disabled' || applicantAccount.status === 'revoked') {
+      db.exec('ROLLBACK;');
+      res.status(409).json({
+        error: `Applicant account is "${applicantAccount.status}" and must be restored before linking.`,
+        code: 'ACCOUNT_NOT_ELIGIBLE'
+      });
+      return;
+    }
+
+    // 4. Load target staff
+    const targetStaff = db.prepare('SELECT * FROM staff WHERE id = ?').get(staffId) as any;
+    if (!targetStaff || Number(targetStaff.is_quarantined || 0) === 1) {
+      db.exec('ROLLBACK;');
+      res.status(404).json({ error: 'Selected staff member not found.' });
+      return;
+    }
+    if (targetStaff.is_active !== 1) {
+      db.exec('ROLLBACK;');
+      res.status(400).json({
+        error: 'Cannot link an account to an inactive or deactivated staff member.',
+        code: 'STAFF_INACTIVE'
+      });
+      return;
+    }
+
+    // 5. Block self-approval and unauthorized admin/super_admin links
+    if (
+      Number(applicantAccount.id) === Number(req.authAccount!.accountId) ||
+      Number(targetStaff.id) === Number(req.user!.id)
+    ) {
+      db.exec('ROLLBACK;');
+      res.status(403).json({
+        error: 'Administrators cannot self-approve access requests or link accounts to themselves.',
+        code: 'SELF_APPROVAL_FORBIDDEN'
+      });
+      return;
+    }
+
+    if (['admin', 'super_admin'].includes(targetStaff.role) && actorStaff.role !== 'super_admin') {
+      db.exec('ROLLBACK;');
+      res.status(403).json({
+        error: 'Only a Super Admin can approve Google login links for Admin or Super Admin staff.',
+        code: 'ADMIN_LINK_FORBIDDEN'
+      });
+      return;
+    }
+
+    // 6. Ensure applicant account does not already hold an open link
+    const applicantOpenLink = db
+      .prepare('SELECT id FROM staff_account_links WHERE account_id = ? AND ended_at IS NULL')
+      .get(applicantAccount.id);
+    if (applicantOpenLink) {
+      db.exec('ROLLBACK;');
+      res.status(409).json({
+        error: 'Applicant account is already actively linked to a staff record.',
+        code: 'ACCOUNT_ALREADY_LINKED'
+      });
+      return;
+    }
+
+    // 7. Handle replacement if requested
+    let replacedAccountId: number | null = null;
+    if (mode === 'replace' && oldLinkId) {
+      const oldLink = db
+        .prepare(
+          `SELECT sal.*, ua.status as old_account_status, ua.email_snapshot as old_email
+           FROM staff_account_links sal
+           JOIN user_accounts ua ON ua.id = sal.account_id
+           WHERE sal.id = ?`
+        )
+        .get(oldLinkId) as any;
+
+      if (!oldLink) {
+        db.exec('ROLLBACK;');
+        res.status(404).json({ error: 'Selected login link to replace was not found.', code: 'OLD_LINK_NOT_FOUND' });
+        return;
+      }
+      if (Number(oldLink.staff_id) !== Number(targetStaff.id)) {
+        db.exec('ROLLBACK;');
+        res.status(400).json({
+          error: 'Selected oldLinkId does not belong to the chosen staff member.',
+          code: 'OLD_LINK_OWNERSHIP_MISMATCH'
+        });
+        return;
+      }
+      if (oldLink.ended_at !== null) {
+        db.exec('ROLLBACK;');
+        res.status(409).json({
+          error: 'Selected login link was already closed or replaced.',
+          code: 'OLD_LINK_ALREADY_CLOSED'
+        });
+        return;
+      }
+
+      const closeOldRes = db
+        .prepare(
+          `UPDATE staff_account_links
+           SET ended_at = datetime('now'),
+               ended_by_account_id = ?,
+               ended_by_staff_id = ?,
+               end_reason = ?
+           WHERE id = ? AND ended_at IS NULL`
+        )
+        .run(
+          req.authAccount!.accountId,
+          req.user!.id,
+          `Replaced by account #${applicantAccount.id} (${applicantAccount.email_snapshot || 'google'})`,
+          oldLinkId
+        );
+
+      if (closeOldRes.changes !== 1) {
+        db.exec('ROLLBACK;');
+        res.status(409).json({ error: 'Concurrent modification while closing previous link.', code: 'CONFLICT' });
+        return;
+      }
+
+      replacedAccountId = Number(oldLink.account_id);
+      db.prepare(
+        `UPDATE user_accounts
+         SET status = 'revoked',
+             token_version = COALESCE(token_version, 1) + 1,
+             updated_at = datetime('now')
+         WHERE id = ?`
+      ).run(replacedAccountId);
+
+      db.prepare(
+        `UPDATE legacy_credentials
+         SET is_enabled = 0, disabled_at = datetime('now')
+         WHERE account_id = ?`
+      ).run(replacedAccountId);
+    }
+
+    // 8. Create new open staff_account_links row & activate applicant account
+    const newLinkRes = db
+      .prepare(
+        `INSERT INTO staff_account_links (account_id, staff_id, linked_by_account_id, linked_by_staff_id)
+         VALUES (?, ?, ?, ?)`
+      )
+      .run(applicantAccount.id, targetStaff.id, req.authAccount!.accountId, req.user!.id);
+    const newLinkId = Number(newLinkRes.lastInsertRowid);
+
+    db.prepare(
+      `UPDATE user_accounts
+       SET status = 'active',
+           updated_at = datetime('now')
+       WHERE id = ?`
+    ).run(applicantAccount.id);
+
+    const updReqRes = db
+      .prepare(
+        `UPDATE access_requests
+         SET status = 'approved',
+             reviewed_at = datetime('now'),
+             reviewed_by_account_id = ?,
+             reviewed_by_staff_id = ?,
+             selected_staff_id = ?,
+             decision_mode = ?,
+             replaced_link_id = ?,
+             internal_notes = ?
+         WHERE id = ? AND status = 'pending'`
+      )
+      .run(
+        req.authAccount!.accountId,
+        req.user!.id,
+        targetStaff.id,
+        mode,
+        mode === 'replace' ? oldLinkId : null,
+        internalNotes,
+        requestId
+      );
+
+    if (updReqRes.changes !== 1) {
+      db.exec('ROLLBACK;');
+      res.status(409).json({ error: 'Concurrent modification on access request.', code: 'REQUEST_ALREADY_DECIDED' });
+      return;
+    }
+
+    logAuditTx(
+      db,
+      req.user!.id,
+      req.user!.username,
+      mode === 'replace' ? 'ACCOUNT_LINK_REPLACED' : 'ACCOUNT_LINK_APPROVED',
+      'staff_account_links',
+      newLinkId,
+      {
+        requestId,
+        mode,
+        applicantEmail: applicantAccount.email_snapshot,
+        staffId: targetStaff.id,
+        staffName: targetStaff.full_name,
+        replacedLinkId: oldLinkId,
+        replacedAccountId
+      },
+      req.ip,
+      {
+        actingAccountId: req.authAccount!.accountId,
+        actingStaffId: req.user!.id,
+        targetAccountId: applicantAccount.id,
+        targetStaffId: targetStaff.id,
+        requestId,
+        linkId: newLinkId,
+        prevState: applicantAccount.status,
+        newState: 'active',
+        reason: internalNotes || `${mode} approval`
+      }
+    );
+
+    db.exec('COMMIT;');
+
+    res.json({
+      success: true,
+      message:
+        mode === 'replace'
+          ? `Approved ${applicantAccount.email_snapshot} for ${targetStaff.full_name} and revoked replaced login.`
+          : `Approved ${applicantAccount.email_snapshot} for ${targetStaff.full_name}.`,
+      linkId: newLinkId,
+      staff: getEnrichedStaffRecord(targetStaff.id)
+    });
+  } catch (err: any) {
+    try {
+      db.exec('ROLLBACK;');
+    } catch {}
+    res.status(500).json({ error: err.message || 'Failed to approve access request.' });
+  }
+});
+
+router.post('/access-requests/:id/reject', (req, res) => {
+  const requestId = Number(req.params.id);
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 400) : '';
+  const internalNotes =
+    typeof req.body?.internalNotes === 'string' && req.body.internalNotes.trim()
+      ? req.body.internalNotes.trim().slice(0, 500)
+      : null;
+
+  if (!Number.isInteger(requestId) || requestId <= 0) {
+    res.status(400).json({ error: 'Valid request ID is required.' });
+    return;
+  }
+  if (!reason || reason.length < 3) {
+    res.status(400).json({ error: 'Please provide a rejection reason (at least 3 characters).' });
+    return;
+  }
+
+  try {
+    db.exec('BEGIN IMMEDIATE;');
+
+    const requestRow = db.prepare('SELECT * FROM access_requests WHERE id = ?').get(requestId) as any;
+    if (!requestRow) {
+      db.exec('ROLLBACK;');
+      res.status(404).json({ error: 'Access request not found.' });
+      return;
+    }
+    if (requestRow.status !== 'pending') {
+      db.exec('ROLLBACK;');
+      res.status(409).json({
+        error: `Access request was already decided (${requestRow.status}).`,
+        code: 'REQUEST_ALREADY_DECIDED'
+      });
+      return;
+    }
+
+    if (Number(requestRow.account_id) === Number(req.authAccount!.accountId)) {
+      db.exec('ROLLBACK;');
+      res.status(403).json({ error: 'Administrators cannot reject their own request.' });
+      return;
+    }
+
+    const account = db.prepare('SELECT * FROM user_accounts WHERE id = ?').get(requestRow.account_id) as any;
+
+    const updReq = db
+      .prepare(
+        `UPDATE access_requests
+         SET status = 'rejected',
+             reviewed_at = datetime('now'),
+             reviewed_by_account_id = ?,
+             reviewed_by_staff_id = ?,
+             reason = ?,
+             internal_notes = ?
+         WHERE id = ? AND status = 'pending'`
+      )
+      .run(req.authAccount!.accountId, req.user!.id, reason, internalNotes, requestId);
+
+    if (updReq.changes !== 1) {
+      db.exec('ROLLBACK;');
+      res.status(409).json({ error: 'Concurrent modification on access request.', code: 'REQUEST_ALREADY_DECIDED' });
+      return;
+    }
+
+    db.prepare(
+      `UPDATE user_accounts
+       SET status = 'rejected',
+           token_version = COALESCE(token_version, 1) + 1,
+           updated_at = datetime('now')
+       WHERE id = ?`
+    ).run(requestRow.account_id);
+
+    logAuditTx(
+      db,
+      req.user!.id,
+      req.user!.username,
+      'ACCESS_REQUEST_REJECTED',
+      'access_requests',
+      requestId,
+      { email: account?.email_snapshot, reason },
+      req.ip,
+      {
+        actingAccountId: req.authAccount!.accountId,
+        actingStaffId: req.user!.id,
+        targetAccountId: Number(requestRow.account_id),
+        requestId,
+        prevState: account?.status || 'pending_approval',
+        newState: 'rejected',
+        reason
+      }
+    );
+
+    db.exec('COMMIT;');
+    res.json({ success: true, message: 'Access request rejected.' });
+  } catch (err: any) {
+    try {
+      db.exec('ROLLBACK;');
+    } catch {}
+    res.status(500).json({ error: err.message || 'Failed to reject access request.' });
+  }
+});
+
+router.get('/user-accounts', (req, res) => {
+  const { status, provider, staffId, search } = req.query;
+
+  let query = `
+    SELECT ua.id, ua.provider, ua.provider_subject, ua.email_snapshot, ua.email_verified,
+           ua.display_name, ua.status, ua.created_at, ua.last_login_at, ua.updated_at,
+           sal.id as active_link_id, sal.staff_id, sal.linked_at,
+           s.full_name as staff_name, s.role as staff_role, s.is_active as staff_is_active,
+           sp.staff_id as staff_code,
+           (SELECT COUNT(*) FROM staff_account_links sal_hist WHERE sal_hist.account_id = ua.id AND sal_hist.ended_at IS NOT NULL) as closed_links_count,
+           (SELECT ar.reason FROM access_requests ar WHERE ar.account_id = ua.id ORDER BY ar.id DESC LIMIT 1) as latest_request_reason,
+           (SELECT ar.submitted_full_name FROM access_requests ar WHERE ar.account_id = ua.id ORDER BY ar.id DESC LIMIT 1) as latest_submitted_name
+    FROM user_accounts ua
+    LEFT JOIN staff_account_links sal ON sal.account_id = ua.id AND sal.ended_at IS NULL
+    LEFT JOIN staff s ON s.id = sal.staff_id
+    LEFT JOIN staff_profiles sp ON sp.user_id = s.id
+    WHERE 1=1
+  `;
+  const params: any[] = [];
+
+  if (status && typeof status === 'string' && status !== 'all') {
+    query += ' AND ua.status = ?';
+    params.push(status);
+  }
+  if (provider && typeof provider === 'string' && provider !== 'all') {
+    query += ' AND ua.provider = ?';
+    params.push(provider);
+  }
+  if (staffId && Number.isInteger(Number(staffId))) {
+    query += ' AND sal.staff_id = ?';
+    params.push(Number(staffId));
+  }
+  if (search && typeof search === 'string' && search.trim()) {
+    const term = `%${search.trim().toLowerCase()}%`;
+    query += ` AND (
+      LOWER(COALESCE(ua.email_snapshot, '')) LIKE ? OR
+      LOWER(COALESCE(ua.display_name, '')) LIKE ? OR
+      LOWER(COALESCE(s.full_name, '')) LIKE ? OR
+      LOWER(COALESCE(sp.staff_id, '')) LIKE ?
+    )`;
+    params.push(term, term, term, term);
+  }
+
+  query += `
+    ORDER BY
+      CASE ua.status
+        WHEN 'pending_approval' THEN 1
+        WHEN 'active' THEN 2
+        WHEN 'unlinked' THEN 3
+        WHEN 'rejected' THEN 4
+        WHEN 'revoked' THEN 5
+        ELSE 6
+      END ASC,
+      ua.id DESC
+  `;
+
+  const accounts = db.prepare(query).all(...params);
+  res.json({ accounts });
+});
+
+router.post('/user-accounts/:id/revoke', (req, res) => {
+  const accountId = Number(req.params.id);
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 400) : '';
+
+  if (!Number.isInteger(accountId) || accountId <= 0) {
+    res.status(400).json({ error: 'Valid account ID is required.' });
+    return;
+  }
+  if (!reason || reason.length < 3) {
+    res.status(400).json({ error: 'A revocation reason (at least 3 characters) is required.' });
+    return;
+  }
+  if (accountId === Number(req.authAccount!.accountId)) {
+    res.status(403).json({ error: 'You cannot revoke your own currently active session account.', code: 'SELF_REVOKE_FORBIDDEN' });
+    return;
+  }
+
+  try {
+    db.exec('BEGIN IMMEDIATE;');
+
+    const account = db.prepare('SELECT * FROM user_accounts WHERE id = ?').get(accountId) as any;
+    if (!account) {
+      db.exec('ROLLBACK;');
+      res.status(404).json({ error: 'User account not found.' });
+      return;
+    }
+
+    const activeLink = db
+      .prepare(
+        `SELECT sal.*, s.role as staff_role, s.is_active as staff_active, s.full_name as staff_name
+         FROM staff_account_links sal
+         JOIN staff s ON s.id = sal.staff_id
+         WHERE sal.account_id = ? AND sal.ended_at IS NULL`
+      )
+      .get(accountId) as any;
+
+    if (activeLink) {
+      if (activeLink.staff_role === 'super_admin' && req.user!.role !== 'super_admin') {
+        db.exec('ROLLBACK;');
+        res.status(403).json({ error: 'Only a Super Admin can revoke a Super Admin login account.' });
+        return;
+      }
+      if (activeLink.staff_role === 'admin' && req.user!.role !== 'super_admin') {
+        db.exec('ROLLBACK;');
+        res.status(403).json({ error: 'Only a Super Admin can revoke an Administrator login account.' });
+        return;
+      }
+
+      if (['admin', 'super_admin'].includes(activeLink.staff_role) && Number(activeLink.staff_active) === 1) {
+        const remainingAdmins = countOtherFunctioningAdmins(db, {
+          excludeAccountId: accountId,
+          targetRole: activeLink.staff_role
+        });
+        if (remainingAdmins < 1) {
+          db.exec('ROLLBACK;');
+          res.status(409).json({
+            error: 'Cannot revoke the last functioning administrator login in the system.',
+            code: 'LAST_ADMIN_REMOVAL_FORBIDDEN'
+          });
+          return;
+        }
+      }
+
+      db.prepare(
+        `UPDATE staff_account_links
+         SET ended_at = datetime('now'),
+             ended_by_account_id = ?,
+             ended_by_staff_id = ?,
+             end_reason = ?
+         WHERE id = ? AND ended_at IS NULL`
+      ).run(req.authAccount!.accountId, req.user!.id, reason, activeLink.id);
+    }
+
+    const prevState = account.status;
+    db.prepare(
+      `UPDATE user_accounts
+       SET status = 'revoked',
+           token_version = COALESCE(token_version, 1) + 1,
+           updated_at = datetime('now')
+       WHERE id = ?`
+    ).run(accountId);
+
+    db.prepare(
+      `UPDATE legacy_credentials
+       SET is_enabled = 0, disabled_at = datetime('now')
+       WHERE account_id = ?`
+    ).run(accountId);
+
+    logAuditTx(
+      db,
+      req.user!.id,
+      req.user!.username,
+      'ACCOUNT_REVOKED',
+      'user_accounts',
+      accountId,
+      {
+        email: account.email_snapshot,
+        staffId: activeLink?.staff_id ?? null,
+        linkId: activeLink?.id ?? null,
+        reason
+      },
+      req.ip,
+      {
+        actingAccountId: req.authAccount!.accountId,
+        actingStaffId: req.user!.id,
+        targetAccountId: accountId,
+        targetStaffId: activeLink?.staff_id ?? null,
+        linkId: activeLink?.id ?? null,
+        prevState,
+        newState: 'revoked',
+        reason
+      }
+    );
+
+    db.exec('COMMIT;');
+    res.json({ success: true, message: 'Account access revoked and all active sessions invalidated.' });
+  } catch (err: any) {
+    try {
+      db.exec('ROLLBACK;');
+    } catch {}
+    res.status(500).json({ error: err.message || 'Failed to revoke account.' });
+  }
+});
+
+router.post('/user-accounts/:id/restore', (req, res) => {
+  const accountId = Number(req.params.id);
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 400) : '';
+
+  if (!Number.isInteger(accountId) || accountId <= 0) {
+    res.status(400).json({ error: 'Valid account ID is required.' });
+    return;
+  }
+  if (!reason || reason.length < 3) {
+    res.status(400).json({ error: 'A restoration reason (at least 3 characters) is required.' });
+    return;
+  }
+
+  try {
+    db.exec('BEGIN IMMEDIATE;');
+    const account = db.prepare('SELECT * FROM user_accounts WHERE id = ?').get(accountId) as any;
+    if (!account) {
+      db.exec('ROLLBACK;');
+      res.status(404).json({ error: 'User account not found.' });
+      return;
+    }
+
+    if (!['revoked', 'rejected', 'disabled'].includes(account.status)) {
+      db.exec('ROLLBACK;');
+      res.status(400).json({
+        error: `Account status "${account.status}" does not require restoration to request eligibility.`
+      });
+      return;
+    }
+
+    const openLink = db
+      .prepare('SELECT id FROM staff_account_links WHERE account_id = ? AND ended_at IS NULL')
+      .get(accountId);
+    if (openLink) {
+      db.exec('ROLLBACK;');
+      res.status(409).json({ error: 'Account still has an open staff link; revoke it first.' });
+      return;
+    }
+
+    const prevState = account.status;
+    db.prepare(
+      `UPDATE user_accounts
+       SET status = 'unlinked',
+           token_version = COALESCE(token_version, 1) + 1,
+           updated_at = datetime('now')
+       WHERE id = ?`
+    ).run(accountId);
+
+    logAuditTx(
+      db,
+      req.user!.id,
+      req.user!.username,
+      'ACCOUNT_RESTORED_TO_REQUEST',
+      'user_accounts',
+      accountId,
+      { email: account.email_snapshot, reason },
+      req.ip,
+      {
+        actingAccountId: req.authAccount!.accountId,
+        actingStaffId: req.user!.id,
+        targetAccountId: accountId,
+        prevState,
+        newState: 'unlinked',
+        reason
+      }
+    );
+
+    db.exec('COMMIT;');
+    res.json({
+      success: true,
+      message: 'Account restored to unlinked status. The user may now submit a fresh access request.'
+    });
+  } catch (err: any) {
+    try {
+      db.exec('ROLLBACK;');
+    } catch {}
+    res.status(500).json({ error: err.message || 'Failed to restore account.' });
+  }
+});
+
+// ==========================================
+// SYSTEM USERS & GOVERNANCE COMPATIBILITY ROUTES
+// ==========================================
+
+router.get('/users', (req, res) => {
+  const { account_status, role, search } = req.query;
+
+  let query = `
+    SELECT s.id,
+           COALESCE(lc.username, LOWER(sp.staff_id), 'staff-' || s.id) as username,
+           COALESCE(s.contact_email, lc.email, '') as email,
+           s.full_name, s.role, s.is_active,
+           CASE WHEN s.is_quarantined = 1 THEN 'pending_verification' WHEN s.is_active = 1 THEN 'verified' ELSE 'suspended' END as account_status,
+           COALESCE(lc.must_change_password, 0) as must_change_password,
+           (SELECT MAX(ua2.last_login_at) FROM staff_account_links sal2 JOIN user_accounts ua2 ON ua2.id = sal2.account_id WHERE sal2.staff_id = s.id AND sal2.ended_at IS NULL) as last_login_at,
+           s.suspended_at, s.suspension_reason, s.created_at,
+           sp.staff_id, sp.phone_number, sp.description,
+           (SELECT COUNT(*) FROM staff_account_links sal3 JOIN user_accounts ua3 ON ua3.id = sal3.account_id WHERE sal3.staff_id = s.id AND sal3.ended_at IS NULL AND ua3.status = 'active') as linked_accounts_count
+    FROM staff s
+    LEFT JOIN staff_profiles sp ON s.id = sp.user_id
+    LEFT JOIN legacy_credentials lc ON lc.staff_id = s.id AND lc.is_enabled = 1
+    WHERE s.is_quarantined = 0
+  `;
+  const params: any[] = [];
+
+  if (account_status && typeof account_status === 'string' && account_status !== 'all') {
+    if (account_status === 'verified') {
+      query += ' AND s.is_active = 1';
+    } else if (account_status === 'suspended') {
+      query += ' AND s.is_active = 0';
+    }
+  }
+
+  if (role && typeof role === 'string' && role !== 'all') {
+    query += ' AND s.role = ?';
+    params.push(role);
+  }
+
+  if (search && typeof search === 'string' && search.trim()) {
+    const term = `%${search.trim().toLowerCase()}%`;
+    query += ` AND (
+      LOWER(s.full_name) LIKE ? OR
+      LOWER(COALESCE(s.contact_email, '')) LIKE ? OR
+      LOWER(COALESCE(lc.username, '')) LIKE ? OR
+      LOWER(COALESCE(sp.staff_id, '')) LIKE ?
+    )`;
+    params.push(term, term, term, term);
+  }
+
+  query += `
+    ORDER BY
+      CASE s.role
+        WHEN 'super_admin' THEN 1
+        WHEN 'admin' THEN 2
+        WHEN 'section_head' THEN 3
+        WHEN 'teacher' THEN 4
+        ELSE 5
+      END ASC,
+      s.full_name ASC
+  `;
+
+  const users = (db.prepare(query).all(...params) as any[]).map((u) => ({
+    ...u,
+    must_change_password: Boolean(u.must_change_password)
+  }));
+  res.json({ users });
+});
+
+// Create Staff / Transition User (no new password generation in Google mode; transition-gated for password tests)
 router.post('/users', (req, res) => {
   const { username, email, password, full_name, role, staff_id, phone_number, description } = req.body;
 
-  if (!email || !full_name || !role) {
-    res.status(400).json({ error: 'Full name, email, and role are required.' });
+  if (!full_name || !role) {
+    res.status(400).json({ error: 'Full name and role are required.' });
     return;
   }
 
@@ -118,104 +918,115 @@ router.post('/users', (req, res) => {
     return;
   }
 
-  // Only Super Admin can create Super Admin or Admin (Principal) accounts
   if (['super_admin', 'admin'].includes(role) && req.user!.role !== 'super_admin') {
-    res.status(403).json({ error: 'Only a Super Admin can provision Admin or Super Admin accounts.' });
+    res.status(403).json({ error: 'Only a Super Admin can provision Admin or Super Admin records.' });
     return;
   }
 
-  const cleanEmail = String(email).trim().toLowerCase();
   const cleanFullName = String(full_name).trim();
-  const cleanUsername = String(username || staff_id || cleanEmail.split('@')[0]).trim().toLowerCase();
-
-  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+  const cleanEmail = email ? String(email).trim().toLowerCase() : null;
+  if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     res.status(400).json({ error: 'Valid email address is required.' });
     return;
   }
 
-  let temporaryPassword: string | undefined;
-  let effectivePassword = password;
-  let mustChangePassword = 0;
-
-  if (effectivePassword) {
-    const passCheck = validatePasswordStrength(effectivePassword);
+  if (password !== undefined && password !== '') {
+    if (!isLegacyPasswordLoginEnabled()) {
+      res.status(410).json({
+        error: 'Creating credentialed password users is disabled. Create staff in Staff Directory and link Google accounts in User Management.',
+        code: 'LEGACY_PASSWORD_CREATE_DISABLED'
+      });
+      return;
+    }
+    const passCheck = validatePasswordStrength(password);
     if (!passCheck.valid) {
       res.status(400).json({ error: passCheck.error });
       return;
     }
-  } else {
-    temporaryPassword = generateSecureTemporaryPassword(12);
-    effectivePassword = temporaryPassword;
-    mustChangePassword = 1;
   }
 
-  const existing = db
-    .prepare('SELECT id FROM users WHERE LOWER(username) = ? OR LOWER(email) = ?')
-    .get(cleanUsername, cleanEmail);
-  if (existing) {
-    res.status(409).json({ error: 'Username or email already in use.' });
-    return;
-  }
+  const effectiveStaffId = String(staff_id || username || (cleanEmail ? cleanEmail.split('@')[0] : `STF-${Date.now()}`)).trim().toUpperCase();
 
   try {
     db.exec('BEGIN IMMEDIATE;');
-    const hash = bcrypt.hashSync(effectivePassword, 10);
-
     const result = db
       .prepare(`
-        INSERT INTO users (
-          username, email, password_hash, full_name, role, is_active,
-          account_status, verified_by_user_id, verified_at, must_change_password, token_version
-        )
-        VALUES (?, ?, ?, ?, ?, 1, 'verified', ?, datetime('now'), ?, 1)
+        INSERT INTO staff (full_name, role, is_active, contact_email, is_quarantined)
+        VALUES (?, ?, 1, ?, 0)
       `)
-      .run(cleanUsername, cleanEmail, hash, cleanFullName, role, req.user!.id, mustChangePassword);
+      .run(cleanFullName, role, cleanEmail);
 
-    const newUserId = Number(result.lastInsertRowid);
+    const newStaffId = Number(result.lastInsertRowid);
 
-    // Maintain 1:1 staff profile for school staff roles (and any account where staff_id was explicitly provided)
     if (role !== 'super_admin' || staff_id) {
-      const effectiveStaffId = String(staff_id || cleanUsername).trim().toUpperCase();
       ensureStaffProfileTx(db, {
-        userId: newUserId,
+        userId: newStaffId,
         staffId: effectiveStaffId,
         phoneNumber: phone_number ? String(phone_number).trim() : null,
         description: description ? String(description).trim() : null
       });
     }
 
+    if (password && isLegacyPasswordLoginEnabled()) {
+      const cleanUsername = String(username || effectiveStaffId).trim().toLowerCase();
+      const dupCred = db
+        .prepare('SELECT id FROM legacy_credentials WHERE LOWER(username) = ? OR (email IS NOT NULL AND LOWER(email) = ?)')
+        .get(cleanUsername, cleanEmail || '');
+      if (dupCred) {
+        db.exec('ROLLBACK;');
+        res.status(409).json({ error: 'Username or email already in use.' });
+        return;
+      }
+      const hash = bcrypt.hashSync(password, 10);
+      const accRes = db
+        .prepare(
+          `INSERT INTO user_accounts (provider, provider_subject, email_snapshot, email_verified, display_name, status, token_version)
+           VALUES ('legacy', ?, ?, ?, ?, 'active', 1)`
+        )
+        .run(`legacy:${newStaffId}`, cleanEmail, cleanEmail ? 1 : 0, cleanFullName);
+      const accountId = Number(accRes.lastInsertRowid);
+      db.prepare(
+        `INSERT INTO legacy_credentials (account_id, staff_id, username, email, password_hash)
+         VALUES (?, ?, ?, ?, ?)`
+      ).run(accountId, newStaffId, cleanUsername, cleanEmail, hash);
+      db.prepare(
+        `INSERT INTO staff_account_links (account_id, staff_id, linked_by_account_id, linked_by_staff_id)
+         VALUES (?, ?, ?, ?)`
+      ).run(accountId, newStaffId, req.authAccount!.accountId, req.user!.id);
+    }
+
+    logAuditTx(
+      db,
+      req.user!.id,
+      req.user!.username,
+      'USER_CREATE',
+      'staff',
+      newStaffId,
+      { email: cleanEmail, role, full_name: cleanFullName },
+      req.ip,
+      { actingAccountId: req.authAccount!.accountId, actingStaffId: req.user!.id, targetStaffId: newStaffId }
+    );
+
     db.exec('COMMIT;');
-
-    logAudit(req.user!.id, req.user!.username, 'USER_CREATE', 'users', newUserId, {
-      username: cleanUsername,
-      email: cleanEmail,
-      role,
-      full_name: cleanFullName
-    }, req.ip);
-
-    res.status(201).json({
-      success: true,
-      userId: newUserId,
-      ...(temporaryPassword ? { temporaryPassword } : {})
-    });
+    res.status(201).json({ success: true, userId: newStaffId });
   } catch (err: any) {
     try { db.exec('ROLLBACK;'); } catch {}
     if (err instanceof StaffServiceError) {
       res.status(err.status).json({ error: err.message, code: err.code });
       return;
     }
-    res.status(500).json({ error: err.message || 'Failed to create user.' });
+    res.status(500).json({ error: err.message || 'Failed to create staff record.' });
   }
 });
 
-// Update User (Role, Account Status, Profile — enforces Super Admin / Admin governance boundaries)
+// Update Staff Role / Active State (blocks self-role/self-suspend & last functioning admin deactivation)
 router.put('/users/:id', (req, res) => {
   const targetId = Number(req.params.id);
   const { full_name, email, role, is_active, account_status, suspension_reason } = req.body;
 
-  const current = db.prepare('SELECT * FROM users WHERE id = ?').get(targetId) as any;
-  if (!current) {
-    res.status(404).json({ error: 'User not found.' });
+  const current = db.prepare('SELECT * FROM staff WHERE id = ?').get(targetId) as any;
+  if (!current || Number(current.is_quarantined || 0) === 1) {
+    res.status(404).json({ error: 'Staff record not found.' });
     return;
   }
 
@@ -225,29 +1036,20 @@ router.put('/users/:id', (req, res) => {
     return;
   }
 
-  let nextStatus = current.account_status as string;
   let nextActive = Number(current.is_active);
   if (account_status && ['verified', 'suspended'].includes(account_status)) {
-    if (['pending_verification', 'rejected'].includes(current.account_status)) {
-      res.status(400).json({ error: 'Pending or rejected registrations must be verified or reopened via the registration workflow.' });
-      return;
-    }
-    nextStatus = account_status;
     nextActive = account_status === 'verified' ? 1 : 0;
   } else if (is_active !== undefined) {
-    if (['pending_verification', 'rejected'].includes(current.account_status)) {
-      res.status(400).json({ error: 'Pending or rejected registrations must be verified before activation.' });
-      return;
-    }
     nextActive = is_active ? 1 : 0;
-    nextStatus = is_active ? 'verified' : 'suspended';
   }
+  const nextStatus = nextActive === 1 ? 'verified' : 'suspended';
 
   try {
-    assertCanManageTargetAccount(req.user!, current, {
-      nextRole,
-      nextStatus
-    });
+    assertCanManageTargetAccount(
+      req.user!,
+      { id: current.id, role: current.role, account_status: current.is_active ? 'verified' : 'suspended' },
+      { nextRole, nextStatus }
+    );
   } catch (err: any) {
     if (err instanceof StaffServiceError) {
       res.status(err.status).json({ error: err.message, code: err.code });
@@ -257,352 +1059,117 @@ router.put('/users/:id', (req, res) => {
   }
 
   const updatedFullName = full_name ? String(full_name).trim() : current.full_name;
-  const updatedEmail = email ? String(email).trim().toLowerCase() : current.email;
+  const updatedEmail = email !== undefined ? (email ? String(email).trim().toLowerCase() : null) : current.contact_email;
 
-  if (updatedEmail !== current.email) {
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(updatedEmail)) {
-      res.status(400).json({ error: 'Valid email address is required.' });
-      return;
-    }
-    const emailConflict = db.prepare('SELECT id FROM users WHERE LOWER(email) = ? AND id != ?').get(updatedEmail, targetId);
-    if (emailConflict) {
-      res.status(409).json({ error: 'Email already in use by another account.' });
-      return;
-    }
-  }
-
-  const isSuspending = nextStatus === 'suspended' && current.account_status !== 'suspended';
-  const suspendedBy = nextStatus === 'suspended' ? (isSuspending ? req.user!.id : current.suspended_by_user_id) : null;
-  const suspendedAt = nextStatus === 'suspended' ? (isSuspending ? new Date().toISOString() : current.suspended_at) : null;
-  const suspendedReason = nextStatus === 'suspended'
-    ? (suspension_reason ? String(suspension_reason).trim() : current.suspension_reason)
-    : null;
-
-  db.prepare(`
-    UPDATE users SET
-      full_name = ?,
-      email = ?,
-      role = ?,
-      is_active = ?,
-      account_status = ?,
-      suspended_by_user_id = ?,
-      suspended_at = ?,
-      suspension_reason = ?,
-      token_version = COALESCE(token_version, 1) + 1
-    WHERE id = ?
-  `).run(
-    updatedFullName,
-    updatedEmail,
-    nextRole,
-    nextActive,
-    nextStatus,
-    suspendedBy,
-    suspendedAt,
-    suspendedReason,
-    targetId
-  );
-
-  logAudit(req.user!.id, req.user!.username, 'USER_UPDATE', 'users', targetId, {
-    previousRole: current.role,
-    nextRole,
-    previousStatus: current.account_status,
-    nextStatus,
-    emailChanged: updatedEmail !== current.email
-  }, req.ip);
-
-  res.json({ success: true, message: 'User updated successfully. Existing sessions invalidated.' });
-});
-
-// Secure One-Time Temporary Password Reset (Shared by User Role Management & Staff Directory)
-router.post(['/users/:id/reset-password', '/staff/:id/reset-password', '/teachers/:id/reset-password'], (req, res) => {
-  const targetId = Number(req.params.id);
-  const current = db.prepare('SELECT * FROM users WHERE id = ?').get(targetId) as any;
-
-  if (!current) {
-    res.status(404).json({ error: 'Account not found.' });
-    return;
-  }
-
-  if (['pending_verification', 'rejected'].includes(current.account_status)) {
-    res.status(400).json({ error: 'Verify the registration before issuing a temporary password.' });
-    return;
-  }
-
-  try {
-    assertCanManageTargetAccount(req.user!, current, { isPasswordReset: true });
-  } catch (err: any) {
-    if (err instanceof StaffServiceError) {
-      res.status(err.status).json({ error: err.message, code: err.code });
-      return;
-    }
-    throw err;
-  }
-
-  const temporaryPassword = generateSecureTemporaryPassword(12);
-  const passHash = bcrypt.hashSync(temporaryPassword, 10);
-
-  db.prepare(`
-    UPDATE users SET
-      password_hash = ?,
-      must_change_password = 1,
-      token_version = COALESCE(token_version, 1) + 1
-    WHERE id = ?
-  `).run(passHash, targetId);
-
-  // Never log the temporaryPassword in audit logs or server logs
-  logAudit(req.user!.id, req.user!.username, 'USER_TEMP_PASSWORD_ISSUED', 'users', targetId, {
-    targetEmail: current.email,
-    targetRole: current.role
-  }, req.ip);
-
-  res.json({
-    success: true,
-    temporaryPassword,
-    message: 'One-time temporary password generated. All active sessions for this user have been invalidated.'
-  });
-});
-
-// ==========================================
-// SELF-REGISTRATION VERIFICATION QUEUE
-// ==========================================
-
-router.get('/registrations', (req, res) => {
-  const { status } = req.query;
-
-  let query = `
-    SELECT u.id, u.username, u.email, u.full_name, u.role, u.is_active,
-           u.account_status, u.created_at,
-           u.rejected_at, u.rejection_reason,
-           u.verified_at,
-           sp.staff_id, sp.phone_number, sp.description,
-           rejecter.full_name as rejected_by_name,
-           verifier.full_name as verified_by_name
-    FROM users u
-    LEFT JOIN staff_profiles sp ON u.id = sp.user_id
-    LEFT JOIN users rejecter ON u.rejected_by_user_id = rejecter.id
-    LEFT JOIN users verifier ON u.verified_by_user_id = verifier.id
-    WHERE 1=1
-  `;
-  const params: any[] = [];
-
-  if (status && typeof status === 'string' && status !== 'all') {
-    query += ' AND u.account_status = ?';
-    params.push(status);
-  } else {
-    query += " AND u.account_status IN ('pending_verification', 'rejected')";
-  }
-
-  query += `
-    ORDER BY
-      CASE u.account_status
-        WHEN 'pending_verification' THEN 1
-        WHEN 'rejected' THEN 2
-        ELSE 3
-      END ASC,
-      u.created_at DESC
-  `;
-
-  const registrations = db.prepare(query).all(...params);
-  res.json({ registrations });
-});
-
-router.get('/registrations/:id', (req, res) => {
-  const targetId = Number(req.params.id);
-  const registration = getEnrichedStaffRecord(targetId);
-  if (!registration) {
-    res.status(404).json({ error: 'Registration record not found.' });
-    return;
-  }
-  res.json({ registration });
-});
-
-router.post('/registrations/:id/verify', (req, res) => {
-  const targetId = Number(req.params.id);
-  const { role, classIds, sectionIds, notes } = req.body;
-
-  if (targetId === Number(req.user!.id)) {
-    res.status(403).json({ error: 'Administrators cannot verify their own registration.' });
-    return;
-  }
-
-  if (!['teacher', 'section_head'].includes(role)) {
-    res.status(400).json({ error: 'Verification role must be either "teacher" or "section_head".' });
-    return;
-  }
-
-  const current = db
-    .prepare(`
-      SELECT u.*, sp.staff_id
-      FROM users u
-      LEFT JOIN staff_profiles sp ON u.id = sp.user_id
-      WHERE u.id = ?
-    `)
-    .get(targetId) as any;
-
-  if (!current) {
-    res.status(404).json({ error: 'Registration request not found.' });
-    return;
-  }
-
-  if (current.account_status !== 'pending_verification') {
-    res.status(400).json({ error: `Account status is "${current.account_status}" and cannot be verified.` });
-    return;
-  }
-
-  const cleanClassIds = Array.isArray(classIds)
-    ? Array.from(new Set(classIds.map(Number).filter((n) => Number.isInteger(n) && n > 0)))
-    : [];
-  const cleanSectionIds = Array.isArray(sectionIds)
-    ? Array.from(new Set(sectionIds.map(Number).filter((n) => Number.isInteger(n) && n > 0)))
-    : [];
-
-  if (role === 'teacher' && cleanClassIds.length === 0) {
-    res.status(400).json({ error: 'Assign at least one class when verifying a Teacher.' });
-    return;
-  }
-  if (role === 'section_head' && cleanSectionIds.length === 0) {
-    res.status(400).json({ error: 'Assign at least one school section when verifying a Sectional Head.' });
+  if (updatedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(updatedEmail)) {
+    res.status(400).json({ error: 'Valid email address is required.' });
     return;
   }
 
   try {
     db.exec('BEGIN IMMEDIATE;');
 
-    db.prepare(`
-      UPDATE users SET
-        role = ?,
-        account_status = 'verified',
-        is_active = 1,
-        verified_by_user_id = ?,
-        verified_at = datetime('now'),
-        rejected_by_user_id = NULL,
-        rejected_at = NULL,
-        rejection_reason = NULL,
-        token_version = COALESCE(token_version, 1) + 1
-      WHERE id = ?
-    `).run(role, req.user!.id, targetId);
-
-    // Ensure 1:1 staff profile exists
-    if (!current.staff_id) {
-      ensureStaffProfileTx(db, {
-        userId: targetId,
-        staffId: (current.username || `STAFF-${targetId}`).toUpperCase(),
-        phoneNumber: null,
-        description: null
+    // Protect last functioning administrator if deactivating or demoting an admin
+    if (
+      ['admin', 'super_admin'].includes(current.role) &&
+      current.is_active === 1 &&
+      (nextActive === 0 || nextRole !== current.role)
+    ) {
+      const remaining = countOtherFunctioningAdmins(db, {
+        excludeStaffId: targetId,
+        targetRole: current.role
       });
+      if (remaining < 1) {
+        db.exec('ROLLBACK;');
+        res.status(409).json({
+          error: 'Cannot deactivate or demote the last functioning administrator in the system.',
+          code: 'LAST_ADMIN_REMOVAL_FORBIDDEN'
+        });
+        return;
+      }
     }
 
-    syncStaffAccessTx(db, {
-      userId: targetId,
-      previousRole: current.role,
-      targetRole: role as SystemRole,
-      classIds: role === 'teacher' ? cleanClassIds : undefined,
-      sectionIds: role === 'section_head' ? cleanSectionIds : undefined,
-      actorUserId: req.user!.id,
-      isVerification: true,
-      notes: notes ? String(notes).trim() : undefined
-    });
+    const isSuspending = nextActive === 0 && current.is_active === 1;
+    const suspendedBy = nextActive === 0 ? (isSuspending ? req.user!.id : current.suspended_by_staff_id) : null;
+    const suspendedAt = nextActive === 0 ? (isSuspending ? new Date().toISOString() : current.suspended_at) : null;
+    const suspendedReason = nextActive === 0
+      ? (suspension_reason ? String(suspension_reason).trim() : current.suspension_reason)
+      : null;
+
+    db.prepare(`
+      UPDATE staff SET
+        full_name = ?,
+        contact_email = ?,
+        role = ?,
+        is_active = ?,
+        suspended_by_staff_id = ?,
+        suspended_at = ?,
+        suspension_reason = ?,
+        updated_at = datetime('now')
+      WHERE id = ?
+    `).run(updatedFullName, updatedEmail, nextRole, nextActive, suspendedBy, suspendedAt, suspendedReason, targetId);
+
+    // Always bump token_version on all linked accounts when role/active changes; reactivation never revives old tokens
+    db.prepare(`
+      UPDATE user_accounts
+      SET token_version = COALESCE(token_version, 1) + 1, updated_at = datetime('now')
+      WHERE id IN (SELECT account_id FROM staff_account_links WHERE staff_id = ? AND ended_at IS NULL)
+    `).run(targetId);
+
+    logAuditTx(
+      db,
+      req.user!.id,
+      req.user!.username,
+      'USER_UPDATE',
+      'staff',
+      targetId,
+      {
+        previousRole: current.role,
+        nextRole,
+        previousActive: Boolean(current.is_active),
+        nextActive: Boolean(nextActive)
+      },
+      req.ip,
+      { actingAccountId: req.authAccount!.accountId, actingStaffId: req.user!.id, targetStaffId: targetId }
+    );
 
     db.exec('COMMIT;');
-
-    const verifiedStaff = getEnrichedStaffRecord(targetId);
-
-    logAudit(req.user!.id, req.user!.username, 'REGISTRATION_VERIFIED', 'users', targetId, {
-      role,
-      classIds: cleanClassIds,
-      sectionIds: cleanSectionIds
-    }, req.ip);
-
-    res.json({
-      success: true,
-      message: `${current.full_name} has been verified as ${role === 'section_head' ? 'Sectional Head' : 'Teacher'}.`,
-      staff: verifiedStaff
-    });
+    res.json({ success: true, message: 'Staff record updated successfully. Active sessions invalidated.' });
   } catch (err: any) {
     try { db.exec('ROLLBACK;'); } catch {}
-    if (err instanceof StaffServiceError) {
-      res.status(err.status).json({ error: err.message, code: err.code });
-      return;
-    }
-    res.status(500).json({ error: err.message || 'Failed to complete registration verification.' });
+    res.status(500).json({ error: err.message || 'Failed to update staff record.' });
   }
 });
 
-router.post('/registrations/:id/reject', (req, res) => {
-  const targetId = Number(req.params.id);
-  const { reason } = req.body;
-
-  if (targetId === Number(req.user!.id)) {
-    res.status(403).json({ error: 'Administrators cannot reject their own account.' });
-    return;
-  }
-
-  const cleanReason = typeof reason === 'string' ? reason.trim() : '';
-  if (!cleanReason || cleanReason.length < 3) {
-    res.status(400).json({ error: 'Please provide a clear rejection reason (at least 3 characters).' });
-    return;
-  }
-
-  const current = db.prepare('SELECT id, full_name, email, account_status FROM users WHERE id = ?').get(targetId) as any;
-  if (!current) {
-    res.status(404).json({ error: 'Registration request not found.' });
-    return;
-  }
-
-  if (current.account_status !== 'pending_verification') {
-    res.status(400).json({ error: `Only pending registrations can be rejected (current status: ${current.account_status}).` });
-    return;
-  }
-
-  db.prepare(`
-    UPDATE users SET
-      account_status = 'rejected',
-      is_active = 0,
-      rejected_by_user_id = ?,
-      rejected_at = datetime('now'),
-      rejection_reason = ?,
-      token_version = COALESCE(token_version, 1) + 1
-    WHERE id = ?
-  `).run(req.user!.id, cleanReason, targetId);
-
-  logAudit(req.user!.id, req.user!.username, 'REGISTRATION_REJECTED', 'users', targetId, {
-    email: current.email,
-    reason: cleanReason
-  }, req.ip);
-
-  res.json({ success: true, message: `Registration for "${current.full_name}" has been rejected.` });
-});
-
-router.post('/registrations/:id/reopen', (req, res) => {
-  const targetId = Number(req.params.id);
-  const current = db.prepare('SELECT id, full_name, email, account_status FROM users WHERE id = ?').get(targetId) as any;
-
-  if (!current) {
-    res.status(404).json({ error: 'Registration record not found.' });
-    return;
-  }
-  if (current.account_status !== 'rejected') {
-    res.status(400).json({ error: 'Only rejected registrations can be reopened.' });
-    return;
-  }
-
-  db.prepare(`
-    UPDATE users SET
-      account_status = 'pending_verification',
-      is_active = 0,
-      token_version = COALESCE(token_version, 1) + 1
-    WHERE id = ?
-  `).run(targetId);
-
-  logAudit(req.user!.id, req.user!.username, 'REGISTRATION_REOPENED', 'users', targetId, {
-    email: current.email
-  }, req.ip);
-
-  res.json({ success: true, message: `Registration for "${current.full_name}" reopened to Pending Verification.` });
+// Password reset disabled in Google-first mode
+router.post(['/users/:id/reset-password', '/staff/:id/reset-password', '/teachers/:id/reset-password'], (_req, res) => {
+  res.status(410).json({
+    error: 'Password reset has been retired. Manage Google login accounts and replacements in User Management.',
+    code: 'LEGACY_PASSWORD_RESET_DISABLED'
+  });
 });
 
 // ==========================================
-// MODULE 1 & 2: CENTRAL STAFF DIRECTORY & BULK IMPORT
+// LEGACY SELF-REGISTRATION COMPATIBILITY (RETIRED)
+// ==========================================
+
+router.get('/registrations', (_req, res) => {
+  res.json({ registrations: [] });
+});
+
+router.get('/registrations/:id', (_req, res) => {
+  res.status(410).json({ error: 'Legacy registrations are retired. Use /api/admin/access-requests.' });
+});
+
+router.post(['/registrations/:id/verify', '/registrations/:id/reject', '/registrations/:id/reopen'], (_req, res) => {
+  res.status(410).json({
+    error: 'Legacy password registration approval is retired. Use /api/admin/access-requests.',
+    code: 'LEGACY_REGISTRATION_DISABLED'
+  });
+});
+
+// ==========================================
+// MODULE 1 & 2: CENTRAL STAFF DIRECTORY & BULK IMPORT (NO CREDENTIALS)
 // ==========================================
 
 const STAFF_DIRECTORY_ROLES: SystemRole[] = ['admin', 'section_head', 'teacher'];
@@ -616,29 +1183,29 @@ function normalizeLegacyImportRole(rawRole: string): SystemRole {
   return 'teacher';
 }
 
-// List Verified School Staff (Staff Directory: excludes super_admin, pending_verification, and rejected accounts)
+// List School Staff Directory (excludes super_admin and quarantined rows)
 router.get(['/teachers', '/staff'], (req, res) => {
   const { search, role, status, sectionId } = req.query;
 
   let query = `
-    SELECT DISTINCT u.id, u.full_name
-    FROM users u
-    LEFT JOIN staff_profiles sp ON u.id = sp.user_id
-    WHERE u.role IN ('admin', 'section_head', 'teacher')
-      AND u.account_status IN ('verified', 'suspended')
+    SELECT DISTINCT s.id, s.full_name
+    FROM staff s
+    LEFT JOIN staff_profiles sp ON s.id = sp.user_id
+    WHERE s.role IN ('admin', 'section_head', 'teacher')
+      AND s.is_quarantined = 0
   `;
   const params: any[] = [];
 
   if (role && typeof role === 'string' && role !== 'all') {
-    query += ' AND u.role = ?';
+    query += ' AND s.role = ?';
     params.push(role);
   }
 
   if (status && typeof status === 'string' && status !== 'all') {
     if (status === 'active' || status === 'verified') {
-      query += " AND u.account_status = 'verified' AND u.is_active = 1";
+      query += ' AND s.is_active = 1';
     } else if (status === 'inactive' || status === 'suspended') {
-      query += " AND (u.account_status = 'suspended' OR u.is_active = 0)";
+      query += ' AND s.is_active = 0';
     }
   }
 
@@ -646,12 +1213,12 @@ router.get(['/teachers', '/staff'], (req, res) => {
     const sId = Number(sectionId);
     query += `
       AND (
-        EXISTS (SELECT 1 FROM section_head_assignments sha WHERE sha.user_id = u.id AND sha.section_id = ?)
-        OR EXISTS (SELECT 1 FROM classes c WHERE c.class_teacher_id = u.id AND c.section_id = ?)
+        EXISTS (SELECT 1 FROM section_head_assignments sha WHERE sha.user_id = s.id AND sha.section_id = ?)
+        OR EXISTS (SELECT 1 FROM classes c WHERE c.class_teacher_id = s.id AND c.section_id = ?)
         OR EXISTS (
           SELECT 1 FROM teacher_assignments ta
           JOIN classes c ON ta.class_id = c.id
-          WHERE ta.teacher_id = u.id AND c.section_id = ?
+          WHERE ta.teacher_id = s.id AND c.section_id = ?
         )
       )
     `;
@@ -661,31 +1228,31 @@ router.get(['/teachers', '/staff'], (req, res) => {
   if (search && typeof search === 'string' && search.trim()) {
     const term = `%${search.trim().toLowerCase()}%`;
     query += ` AND (
-      LOWER(u.full_name) LIKE ? OR LOWER(u.username) LIKE ? OR
-      LOWER(u.email) LIKE ? OR LOWER(COALESCE(sp.staff_id, '')) LIKE ? OR
+      LOWER(s.full_name) LIKE ? OR
+      LOWER(COALESCE(s.contact_email, '')) LIKE ? OR
+      LOWER(COALESCE(sp.staff_id, '')) LIKE ? OR
       LOWER(COALESCE(sp.phone_number, '')) LIKE ?
     )`;
-    params.push(term, term, term, term, term);
+    params.push(term, term, term, term);
   }
 
-  query += ' ORDER BY u.full_name ASC';
+  query += ' ORDER BY s.full_name ASC';
 
   const rows = db.prepare(query).all(...params) as Array<{ id: number }>;
   const staff = rows
     .map((r) => getEnrichedStaffRecord(Number(r.id)))
     .filter((item): item is NonNullable<typeof item> => item !== null);
 
-  // Return both keys so legacy callers reading `.teachers` and new callers reading `.staff` stay synchronized
   res.json({ staff, teachers: staff });
 });
 
 // Staff CSV Template Download
-router.get(['/teachers/template', '/staff/template'], (req, res) => {
+router.get(['/teachers/template', '/staff/template'], (_req, res) => {
   const csvContent = [
     'full_name,staff_id,email,phone_number,role,description',
     '"M. I. Mohamed Rifas","STF-101","rifas@kcc.lk","+94 77 111 2233","teacher","Senior Mathematics & Class Teacher"',
     '"A. L. Fathima Rizna","STF-102","rizna@kcc.lk","+94 77 222 3344","section_head","Secondary Section 1 Head"',
-    '"S. H. Ahmad Farhan","STF-103","farhan@kcc.lk","+94 77 333 4455","teacher","Science Class Teacher"'
+    '"S. H. Ahmad Farhan","STF-103","","+94 77 333 4455","teacher","Science Class Teacher"'
   ].join('\r\n');
 
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -693,7 +1260,7 @@ router.get(['/teachers/template', '/staff/template'], (req, res) => {
   res.status(200).send(csvContent);
 });
 
-// Bulk Import Staff CSV (Preview & Commit -> creates pending_verification accounts + 1:1 staff_profiles)
+// Bulk Import Staff CSV (creates staff + staff_profiles ONLY — NEVER creates login accounts or passwords)
 router.post(['/teachers/import', '/staff/import'], (req, res) => {
   const { csvData, mode = 'preview' } = req.body;
 
@@ -709,8 +1276,8 @@ router.post(['/teachers/import', '/staff/import'], (req, res) => {
   }
 
   const previewRows: any[] = [];
-  const seenEmails = new Set<string>();
   const seenStaffIds = new Set<string>();
+  const seenEmails = new Set<string>();
 
   let validCount = 0;
   let duplicateCount = 0;
@@ -720,7 +1287,7 @@ router.post(['/teachers/import', '/staff/import'], (req, res) => {
     const row = rows[i];
     const rowNum = i + 1;
     const fullNameRaw = row.full_name || row.name || '';
-    const emailRaw = row.email || '';
+    const emailRaw = row.email || row.contact_email || '';
     const staffIdRaw = row.staff_id || row.username || row.id || '';
     const phoneRaw = row.phone_number || row.phone || '';
     const descriptionRaw = row.description || '';
@@ -729,7 +1296,6 @@ router.post(['/teachers/import', '/staff/import'], (req, res) => {
     const fullName = fullNameRaw.trim();
     const email = emailRaw.trim().toLowerCase();
     const derivedStaffId = (staffIdRaw.trim() || (email ? email.split('@')[0] : '')).toUpperCase().trim();
-    const username = derivedStaffId.toLowerCase();
     const phoneNumber = phoneRaw ? phoneRaw.trim() : '';
     const description = descriptionRaw ? descriptionRaw.trim() : '';
 
@@ -739,7 +1305,6 @@ router.post(['/teachers/import', '/staff/import'], (req, res) => {
         rowNumber: rowNum,
         full_name: fullNameRaw,
         staff_id: derivedStaffId,
-        username,
         email,
         role: roleRaw,
         status: 'invalid',
@@ -748,17 +1313,30 @@ router.post(['/teachers/import', '/staff/import'], (req, res) => {
       continue;
     }
 
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (!derivedStaffId) {
+      invalidCount++;
+      previewRows.push({
+        rowNumber: rowNum,
+        full_name: fullName,
+        staff_id: '',
+        email,
+        role: roleRaw,
+        status: 'invalid',
+        error: 'Staff ID is required'
+      });
+      continue;
+    }
+
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       invalidCount++;
       previewRows.push({
         rowNumber: rowNum,
         full_name: fullName,
         staff_id: derivedStaffId,
-        username,
         email: emailRaw,
         role: roleRaw,
         status: 'invalid',
-        error: 'Valid email address is required'
+        error: 'Invalid email format'
       });
       continue;
     }
@@ -768,13 +1346,12 @@ router.post(['/teachers/import', '/staff/import'], (req, res) => {
       role = 'teacher';
     }
 
-    if (seenEmails.has(email) || seenStaffIds.has(derivedStaffId)) {
+    if (seenStaffIds.has(derivedStaffId) || (email && seenEmails.has(email))) {
       duplicateCount++;
       previewRows.push({
         rowNumber: rowNum,
         full_name: fullName,
         staff_id: derivedStaffId,
-        username,
         email,
         role,
         status: 'duplicate',
@@ -785,19 +1362,20 @@ router.post(['/teachers/import', '/staff/import'], (req, res) => {
 
     const existingDb = db
       .prepare(
-        `SELECT u.id, u.full_name
-         FROM users u
-         LEFT JOIN staff_profiles sp ON u.id = sp.user_id
-         WHERE LOWER(u.email) = ? OR LOWER(u.username) = ? OR LOWER(COALESCE(sp.staff_id, '')) = ?`
+        `SELECT s.id, s.full_name
+         FROM staff s
+         LEFT JOIN staff_profiles sp ON s.id = sp.user_id
+         WHERE LOWER(COALESCE(sp.staff_id, '')) = ?
+            OR (? != '' AND LOWER(COALESCE(s.contact_email, '')) = ?)`
       )
-      .get(email, username, derivedStaffId.toLowerCase()) as any;
+      .get(derivedStaffId.toLowerCase(), email, email) as any;
+
     if (existingDb) {
       duplicateCount++;
       previewRows.push({
         rowNumber: rowNum,
         full_name: fullName,
         staff_id: derivedStaffId,
-        username,
         email,
         role,
         status: 'duplicate',
@@ -806,16 +1384,15 @@ router.post(['/teachers/import', '/staff/import'], (req, res) => {
       continue;
     }
 
-    seenEmails.add(email);
     seenStaffIds.add(derivedStaffId);
+    if (email) seenEmails.add(email);
     validCount++;
 
     previewRows.push({
       rowNumber: rowNum,
       full_name: fullName,
       staff_id: derivedStaffId,
-      username,
-      email,
+      email: email || null,
       phone_number: phoneNumber,
       description,
       role,
@@ -843,43 +1420,51 @@ router.post(['/teachers/import', '/staff/import'], (req, res) => {
   try {
     db.exec('BEGIN IMMEDIATE;');
 
-    const insertUserStmt = db.prepare(`
-      INSERT INTO users (
-        username, email, password_hash, full_name, role, is_active,
-        account_status, must_change_password, token_version
-      )
-      VALUES (?, ?, ?, ?, ?, 0, 'pending_verification', 1, 1)
+    const insertStaffStmt = db.prepare(`
+      INSERT INTO staff (full_name, role, is_active, contact_email, is_quarantined)
+      VALUES (?, ?, 1, ?, 0)
     `);
 
-    let importedCount = 0;
+    const importedIds: number[] = [];
     for (const r of eligibleRows) {
-      const placeholderHash = bcrypt.hashSync(crypto.randomBytes(32).toString('hex'), 10);
-      const userRes = insertUserStmt.run(r.username, r.email, placeholderHash, r.full_name, r.role);
-      const newId = Number(userRes.lastInsertRowid);
+      const sRes = insertStaffStmt.run(r.full_name, r.role, r.email || null);
+      const newId = Number(sRes.lastInsertRowid);
       ensureStaffProfileTx(db, {
         userId: newId,
         staffId: r.staff_id,
         phoneNumber: r.phone_number || null,
         description: r.description || null
       });
-      importedCount++;
+      importedIds.push(newId);
     }
+
+    logAuditTx(
+      db,
+      req.user!.id,
+      req.user!.username,
+      'STAFF_BULK_IMPORT',
+      'staff',
+      null,
+      {
+        importedCount: importedIds.length,
+        skippedDuplicates: duplicateCount,
+        invalidRows: invalidCount,
+        totalRows: rows.length,
+        accountsCreated: 0
+      },
+      req.ip,
+      { actingAccountId: req.authAccount!.accountId, actingStaffId: req.user!.id }
+    );
 
     db.exec('COMMIT;');
 
-    logAudit(req.user!.id, req.user!.username, 'STAFF_BULK_IMPORT', 'users', null, {
-      importedCount,
-      skippedDuplicates: duplicateCount,
-      invalidRows: invalidCount,
-      totalRows: rows.length
-    }, req.ip);
-
     res.json({
       success: true,
-      importedCount,
+      importedCount: importedIds.length,
+      importedIds,
       duplicateCount,
       invalidCount,
-      message: `Imported ${importedCount} staff member(s) into Pending Verification for role & access assignment.`
+      message: `Imported ${importedIds.length} staff member(s) into the school roster without login accounts.`
     });
   } catch (err: any) {
     try { db.exec('ROLLBACK;'); } catch {}
@@ -887,13 +1472,13 @@ router.post(['/teachers/import', '/staff/import'], (req, res) => {
   }
 });
 
-// Get Single Verified Staff Member by ID (includes recent account & work activity)
+// Get Single Staff Member by ID
 router.get(['/teachers/:id', '/staff/:id'], (req, res) => {
   const teacherId = Number(req.params.id);
   const staff = getEnrichedStaffRecord(teacherId);
 
-  if (!staff || !STAFF_DIRECTORY_ROLES.includes(staff.role) || !['verified', 'suspended'].includes(staff.account_status)) {
-    res.status(404).json({ error: 'Staff member not found in verified directory.' });
+  if (!staff || !STAFF_DIRECTORY_ROLES.includes(staff.role) || staff.is_quarantined) {
+    res.status(404).json({ error: 'Staff member not found in directory.' });
     return;
   }
 
@@ -912,19 +1497,11 @@ router.get(['/teachers/:id', '/staff/:id'], (req, res) => {
       .prepare(
         `SELECT id, action, entity_type, entity_id, details, ip_address, timestamp
          FROM audit_logs
-         WHERE user_id = ?
+         WHERE user_id = ? OR acting_staff_id = ?
          ORDER BY timestamp DESC, id DESC
          LIMIT 25`
       )
-      .all(teacherId) as Array<{
-      id: number;
-      action: string;
-      entity_type: string;
-      entity_id: string | null;
-      details: string | null;
-      ip_address: string | null;
-      timestamp: string;
-    }>;
+      .all(teacherId, teacherId) as any[];
 
     recent_activity = rows.map((r) => {
       let parsedDetails: Record<string, any> | null = null;
@@ -953,25 +1530,25 @@ router.get(['/teachers/:id', '/staff/:id'], (req, res) => {
   res.json({ staff: enrichedStaff, teacher: enrichedStaff });
 });
 
-// Create Verified Staff Member (Admin / Super Admin direct provisioning)
+// Create Staff Member (No credentials required or generated; email optional)
 router.post(['/teachers', '/staff'], (req, res) => {
   const {
     full_name,
     staff_id,
     username,
     email,
+    contact_email,
     phone_number,
     description,
     role,
-    password,
     is_active,
     classIds,
     sectionIds
   } = req.body;
 
   const cleanStaffIdInput = String(staff_id || username || '').trim().toUpperCase();
-  if (!full_name || !email || !cleanStaffIdInput) {
-    res.status(400).json({ error: 'Full name, Staff ID, and email are required.' });
+  if (!full_name || !cleanStaffIdInput) {
+    res.status(400).json({ error: 'Full name and Staff ID are required.' });
     return;
   }
 
@@ -982,69 +1559,38 @@ router.post(['/teachers', '/staff'], (req, res) => {
   }
 
   if (normalizedRole === 'admin' && req.user!.role !== 'super_admin') {
-    res.status(403).json({ error: 'Only a Super Admin can create Principal / Admin staff accounts.' });
+    res.status(403).json({ error: 'Only a Super Admin can create Principal / Admin staff records.' });
     return;
   }
 
   const cleanFullName = String(full_name).trim();
-  const cleanEmail = String(email).trim().toLowerCase();
-  const cleanUsername = String(username || cleanStaffIdInput).trim().toLowerCase();
+  const rawEmail = contact_email ?? email;
+  const cleanEmail = rawEmail ? String(rawEmail).trim().toLowerCase() : null;
 
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+  if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     res.status(400).json({ error: 'Valid email address is required.' });
     return;
   }
 
-  const existing = db
-    .prepare('SELECT id FROM users WHERE LOWER(username) = ? OR LOWER(email) = ?')
-    .get(cleanUsername, cleanEmail);
-  if (existing) {
-    res.status(409).json({ error: 'A staff account with this email or username already exists.' });
+  const dupProfile = db
+    .prepare('SELECT user_id FROM staff_profiles WHERE LOWER(staff_id) = LOWER(?)')
+    .get(cleanStaffIdInput);
+  if (dupProfile) {
+    res.status(409).json({ error: `Staff ID "${cleanStaffIdInput}" already exists.` });
     return;
   }
 
-  let temporaryPassword: string | undefined;
-  let effectivePassword = password;
-  let mustChangePassword = 0;
-
-  if (effectivePassword) {
-    const passCheck = validatePasswordStrength(effectivePassword);
-    if (!passCheck.valid) {
-      res.status(400).json({ error: passCheck.error });
-      return;
-    }
-  } else {
-    temporaryPassword = generateSecureTemporaryPassword(12);
-    effectivePassword = temporaryPassword;
-    mustChangePassword = 1;
-  }
-
   const activeFlag = is_active !== undefined ? (is_active ? 1 : 0) : 1;
-  const accountStatus = activeFlag === 1 ? 'verified' : 'suspended';
 
   try {
     db.exec('BEGIN IMMEDIATE;');
-    const passHash = bcrypt.hashSync(effectivePassword, 10);
 
     const result = db
       .prepare(`
-        INSERT INTO users (
-          username, email, password_hash, full_name, role, is_active,
-          account_status, verified_by_user_id, verified_at, must_change_password, token_version
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, 1)
+        INSERT INTO staff (full_name, role, is_active, contact_email, is_quarantined)
+        VALUES (?, ?, ?, ?, 0)
       `)
-      .run(
-        cleanUsername,
-        cleanEmail,
-        passHash,
-        cleanFullName,
-        normalizedRole,
-        activeFlag,
-        accountStatus,
-        req.user!.id,
-        mustChangePassword
-      );
+      .run(cleanFullName, normalizedRole, activeFlag, cleanEmail);
 
     const newStaffId = Number(result.lastInsertRowid);
 
@@ -1065,23 +1611,31 @@ router.post(['/teachers', '/staff'], (req, res) => {
       notes: 'Created directly in Staff Directory'
     });
 
+    logAuditTx(
+      db,
+      req.user!.id,
+      req.user!.username,
+      'STAFF_CREATE',
+      'staff',
+      newStaffId,
+      {
+        staffId: cleanStaffIdInput,
+        full_name: cleanFullName,
+        contact_email: cleanEmail,
+        role: normalizedRole,
+        is_active: Boolean(activeFlag)
+      },
+      req.ip,
+      { actingAccountId: req.authAccount!.accountId, actingStaffId: req.user!.id, targetStaffId: newStaffId }
+    );
+
     db.exec('COMMIT;');
 
     const createdStaff = getEnrichedStaffRecord(newStaffId);
-
-    logAudit(req.user!.id, req.user!.username, 'STAFF_CREATE', 'users', newStaffId, {
-      staffId: cleanStaffIdInput,
-      full_name: cleanFullName,
-      email: cleanEmail,
-      role: normalizedRole,
-      account_status: accountStatus
-    }, req.ip);
-
     res.status(201).json({
       success: true,
       staff: createdStaff,
-      teacher: createdStaff,
-      ...(temporaryPassword ? { temporaryPassword } : {})
+      teacher: createdStaff
     });
   } catch (err: any) {
     try { db.exec('ROLLBACK;'); } catch {}
@@ -1093,12 +1647,13 @@ router.post(['/teachers', '/staff'], (req, res) => {
   }
 });
 
-// Update Verified Staff Member (Profile, Role, Dynamic Class/Section Assignments, Suspension)
+// Update Staff Member (Profile, Role, Dynamic Class/Section Assignments, Deactivation)
 router.put(['/teachers/:id', '/staff/:id'], (req, res) => {
   const teacherId = Number(req.params.id);
   const {
     full_name,
     email,
+    contact_email,
     staff_id,
     phone_number,
     description,
@@ -1112,15 +1667,15 @@ router.put(['/teachers/:id', '/staff/:id'], (req, res) => {
 
   const current = db
     .prepare(`
-      SELECT u.*, sp.staff_id as existing_staff_id, sp.phone_number as existing_phone, sp.description as existing_description
-      FROM users u
-      LEFT JOIN staff_profiles sp ON u.id = sp.user_id
-      WHERE u.id = ? AND u.role IN ('admin', 'section_head', 'teacher')
+      SELECT s.*, sp.staff_id as existing_staff_id, sp.phone_number as existing_phone, sp.description as existing_description
+      FROM staff s
+      LEFT JOIN staff_profiles sp ON s.id = sp.user_id
+      WHERE s.id = ? AND s.role IN ('admin', 'section_head', 'teacher') AND s.is_quarantined = 0
     `)
     .get(teacherId) as any;
 
-  if (!current || !['verified', 'suspended'].includes(current.account_status)) {
-    res.status(404).json({ error: 'Verified staff member not found.' });
+  if (!current) {
+    res.status(404).json({ error: 'Staff member not found.' });
     return;
   }
 
@@ -1130,21 +1685,21 @@ router.put(['/teachers/:id', '/staff/:id'], (req, res) => {
     return;
   }
 
-  let nextStatus = current.account_status as string;
   let nextActive = Number(current.is_active);
   if (account_status && ['verified', 'suspended'].includes(account_status)) {
-    nextStatus = account_status;
     nextActive = account_status === 'verified' ? 1 : 0;
   } else if (is_active !== undefined) {
     nextActive = is_active ? 1 : 0;
-    nextStatus = is_active ? 'verified' : 'suspended';
   }
+  const nextStatus = nextActive === 1 ? 'verified' : 'suspended';
+  const currentStatus = current.is_active === 1 ? 'verified' : 'suspended';
 
   try {
-    assertCanManageTargetAccount(req.user!, current, {
-      nextRole,
-      nextStatus
-    });
+    assertCanManageTargetAccount(
+      req.user!,
+      { id: current.id, role: current.role, account_status: currentStatus },
+      { nextRole, nextStatus }
+    );
   } catch (err: any) {
     if (err instanceof StaffServiceError) {
       res.status(err.status).json({ error: err.message, code: err.code });
@@ -1154,78 +1709,85 @@ router.put(['/teachers/:id', '/staff/:id'], (req, res) => {
   }
 
   const updatedFullName = full_name !== undefined ? String(full_name).trim() : current.full_name;
-  const updatedEmail = email !== undefined ? String(email).trim().toLowerCase() : current.email;
-  const updatedStaffId = staff_id !== undefined
-    ? String(staff_id).trim().toUpperCase()
-    : (current.existing_staff_id || String(current.username || `STAFF-${teacherId}`).toUpperCase());
+  const rawEmail = contact_email !== undefined ? contact_email : email;
+  const updatedEmail =
+    rawEmail !== undefined ? (rawEmail ? String(rawEmail).trim().toLowerCase() : null) : current.contact_email;
+  const updatedStaffId =
+    staff_id !== undefined
+      ? String(staff_id).trim().toUpperCase()
+      : current.existing_staff_id || `STAFF-${teacherId}`;
 
   if (!updatedFullName) {
     res.status(400).json({ error: 'Full name cannot be empty.' });
     return;
   }
 
-  if (!updatedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(updatedEmail)) {
+  if (updatedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(updatedEmail)) {
     res.status(400).json({ error: 'Valid email address is required.' });
     return;
   }
 
-  if (updatedEmail !== current.email) {
-    const emailConflict = db.prepare('SELECT id FROM users WHERE LOWER(email) = ? AND id != ?').get(updatedEmail, teacherId);
-    if (emailConflict) {
-      res.status(409).json({ error: 'Email already in use by another account.' });
-      return;
-    }
-  }
-
-  const isSuspending = nextStatus === 'suspended' && current.account_status !== 'suspended';
-  const suspendedBy = nextStatus === 'suspended' ? (isSuspending ? req.user!.id : current.suspended_by_user_id) : null;
-  const suspendedAt = nextStatus === 'suspended' ? (isSuspending ? new Date().toISOString() : current.suspended_at) : null;
-  const suspendedReason = nextStatus === 'suspended'
-    ? (suspension_reason ? String(suspension_reason).trim() : current.suspension_reason)
-    : null;
+  const isSuspending = nextActive === 0 && current.is_active === 1;
+  const suspendedBy = nextActive === 0 ? (isSuspending ? req.user!.id : current.suspended_by_staff_id) : null;
+  const suspendedAt = nextActive === 0 ? (isSuspending ? new Date().toISOString() : current.suspended_at) : null;
+  const suspendedReason =
+    nextActive === 0 ? (suspension_reason ? String(suspension_reason).trim() : current.suspension_reason) : null;
 
   const shouldBumpToken =
     nextRole !== current.role ||
-    nextStatus !== current.account_status ||
-    updatedEmail !== current.email;
+    nextActive !== Number(current.is_active) ||
+    updatedEmail !== current.contact_email;
 
   try {
     db.exec('BEGIN IMMEDIATE;');
 
+    if (
+      ['admin', 'super_admin'].includes(current.role) &&
+      current.is_active === 1 &&
+      (nextActive === 0 || nextRole !== current.role)
+    ) {
+      const remaining = countOtherFunctioningAdmins(db, {
+        excludeStaffId: teacherId,
+        targetRole: current.role
+      });
+      if (remaining < 1) {
+        db.exec('ROLLBACK;');
+        res.status(409).json({
+          error: 'Cannot deactivate or demote the last functioning administrator in the system.',
+          code: 'LAST_ADMIN_REMOVAL_FORBIDDEN'
+        });
+        return;
+      }
+    }
+
     db.prepare(`
-      UPDATE users SET
+      UPDATE staff SET
         full_name = ?,
-        email = ?,
+        contact_email = ?,
         role = ?,
         is_active = ?,
-        account_status = ?,
-        suspended_by_user_id = ?,
+        suspended_by_staff_id = ?,
         suspended_at = ?,
         suspension_reason = ?,
-        token_version = CASE WHEN ? = 1 THEN COALESCE(token_version, 1) + 1 ELSE token_version END
+        updated_at = datetime('now')
       WHERE id = ?
-    `).run(
-      updatedFullName,
-      updatedEmail,
-      nextRole,
-      nextActive,
-      nextStatus,
-      suspendedBy,
-      suspendedAt,
-      suspendedReason,
-      shouldBumpToken ? 1 : 0,
-      teacherId
-    );
+    `).run(updatedFullName, updatedEmail, nextRole, nextActive, suspendedBy, suspendedAt, suspendedReason, teacherId);
+
+    if (shouldBumpToken) {
+      db.prepare(`
+        UPDATE user_accounts
+        SET token_version = COALESCE(token_version, 1) + 1, updated_at = datetime('now')
+        WHERE id IN (SELECT account_id FROM staff_account_links WHERE staff_id = ? AND ended_at IS NULL)
+      `).run(teacherId);
+    }
 
     ensureStaffProfileTx(db, {
       userId: teacherId,
       staffId: updatedStaffId,
-      phoneNumber: phone_number !== undefined
-        ? (phone_number ? String(phone_number).trim() : null)
-        : current.existing_phone,
-      description: description !== undefined
-        ? (description ? String(description).trim() : null)
-        : current.existing_description
+      phoneNumber:
+        phone_number !== undefined ? (phone_number ? String(phone_number).trim() : null) : current.existing_phone,
+      description:
+        description !== undefined ? (description ? String(description).trim() : null) : current.existing_description
     });
 
     syncStaffAccessTx(db, {
@@ -1237,20 +1799,27 @@ router.put(['/teachers/:id', '/staff/:id'], (req, res) => {
       actorUserId: req.user!.id
     });
 
+    logAuditTx(
+      db,
+      req.user!.id,
+      req.user!.username,
+      'STAFF_UPDATE',
+      'staff',
+      teacherId,
+      {
+        previousRole: current.role,
+        role: nextRole,
+        is_active: Boolean(nextActive),
+        classIdsUpdated: Array.isArray(classIds),
+        sectionIdsUpdated: Array.isArray(sectionIds)
+      },
+      req.ip,
+      { actingAccountId: req.authAccount!.accountId, actingStaffId: req.user!.id, targetStaffId: teacherId }
+    );
+
     db.exec('COMMIT;');
 
     const updatedStaff = getEnrichedStaffRecord(teacherId);
-
-    logAudit(req.user!.id, req.user!.username, 'STAFF_UPDATE', 'users', teacherId, {
-      previousRole: current.role,
-      role: nextRole,
-      previousEmail: updatedEmail !== current.email ? current.email : undefined,
-      email: updatedEmail !== current.email ? updatedEmail : undefined,
-      account_status: nextStatus,
-      classIdsUpdated: Array.isArray(classIds),
-      sectionIdsUpdated: Array.isArray(sectionIds)
-    }, req.ip);
-
     res.json({
       success: true,
       message: 'Staff member updated successfully.',
@@ -1267,21 +1836,26 @@ router.put(['/teachers/:id', '/staff/:id'], (req, res) => {
   }
 });
 
-// Suspend / Deactivate Staff Member (Soft Deactivation — preserves historical attendance & academic records)
+// Suspend / Deactivate Staff Member (blocks all linked accounts & invalidates sessions)
 router.delete(['/teachers/:id', '/staff/:id'], (req, res) => {
   const teacherId = Number(req.params.id);
-  const reason = typeof req.body?.reason === 'string' && req.body.reason.trim()
-    ? req.body.reason.trim()
-    : 'Suspended by administrator';
+  const reason =
+    typeof req.body?.reason === 'string' && req.body.reason.trim()
+      ? req.body.reason.trim()
+      : 'Suspended by administrator';
 
-  const teacher = db.prepare('SELECT id, full_name, username, role, account_status FROM users WHERE id = ?').get(teacherId) as any;
+  const teacher = db.prepare('SELECT id, full_name, role, is_active FROM staff WHERE id = ? AND is_quarantined = 0').get(teacherId) as any;
   if (!teacher || teacher.role === 'super_admin') {
     res.status(404).json({ error: 'Staff member not found.' });
     return;
   }
 
   try {
-    assertCanManageTargetAccount(req.user!, teacher, { nextStatus: 'suspended' });
+    assertCanManageTargetAccount(
+      req.user!,
+      { id: teacher.id, role: teacher.role, account_status: teacher.is_active ? 'verified' : 'suspended' },
+      { nextStatus: 'suspended' }
+    );
   } catch (err: any) {
     if (err instanceof StaffServiceError) {
       res.status(err.status).json({ error: err.message, code: err.code });
@@ -1290,34 +1864,69 @@ router.delete(['/teachers/:id', '/staff/:id'], (req, res) => {
     throw err;
   }
 
-  db.prepare(`
-    UPDATE users SET
-      is_active = 0,
-      account_status = 'suspended',
-      suspended_by_user_id = ?,
-      suspended_at = datetime('now'),
-      suspension_reason = ?,
-      token_version = COALESCE(token_version, 1) + 1
-    WHERE id = ?
-  `).run(req.user!.id, reason, teacherId);
+  try {
+    db.exec('BEGIN IMMEDIATE;');
 
-  logAudit(req.user!.id, req.user!.username, 'STAFF_SUSPEND', 'users', teacherId, {
-    staffName: teacher.full_name,
-    username: teacher.username,
-    reason
-  }, req.ip);
+    if (teacher.role === 'admin' && teacher.is_active === 1) {
+      const remaining = countOtherFunctioningAdmins(db, {
+        excludeStaffId: teacherId,
+        targetRole: 'admin'
+      });
+      if (remaining < 1) {
+        db.exec('ROLLBACK;');
+        res.status(409).json({
+          error: 'Cannot deactivate the last functioning administrator in the system.',
+          code: 'LAST_ADMIN_REMOVAL_FORBIDDEN'
+        });
+        return;
+      }
+    }
 
-  res.json({ success: true, message: `Staff account "${teacher.full_name}" suspended.` });
+    db.prepare(`
+      UPDATE staff SET
+        is_active = 0,
+        suspended_by_staff_id = ?,
+        suspended_at = datetime('now'),
+        suspension_reason = ?,
+        updated_at = datetime('now')
+      WHERE id = ?
+    `).run(req.user!.id, reason, teacherId);
+
+    // Invalidate sessions for ALL linked accounts immediately; reactivation must not revive old tokens
+    db.prepare(`
+      UPDATE user_accounts
+      SET token_version = COALESCE(token_version, 1) + 1, updated_at = datetime('now')
+      WHERE id IN (SELECT account_id FROM staff_account_links WHERE staff_id = ? AND ended_at IS NULL)
+    `).run(teacherId);
+
+    logAuditTx(
+      db,
+      req.user!.id,
+      req.user!.username,
+      'STAFF_SUSPEND',
+      'staff',
+      teacherId,
+      { staffName: teacher.full_name, reason },
+      req.ip,
+      { actingAccountId: req.authAccount!.accountId, actingStaffId: req.user!.id, targetStaffId: teacherId, reason }
+    );
+
+    db.exec('COMMIT;');
+    res.json({ success: true, message: `Staff member "${teacher.full_name}" deactivated and all linked sessions revoked.` });
+  } catch (err: any) {
+    try { db.exec('ROLLBACK;'); } catch {}
+    res.status(500).json({ error: err.message || 'Failed to deactivate staff member.' });
+  }
 });
 
 // Teacher Assignments List
-router.get('/assignments', (req, res) => {
+router.get('/assignments', (_req, res) => {
   const assignments = db.prepare(`
-    SELECT ta.*, u.full_name as teacher_name, u.email as teacher_email,
+    SELECT ta.*, u.full_name as teacher_name, u.contact_email as teacher_email,
            c.name as class_name, c.grade,
            s.name as subject_name, s.code as subject_code
     FROM teacher_assignments ta
-    JOIN users u ON ta.teacher_id = u.id
+    JOIN staff u ON ta.teacher_id = u.id
     JOIN classes c ON ta.class_id = c.id
     LEFT JOIN subjects s ON ta.subject_id = s.id
     ORDER BY c.grade ASC, c.name ASC, ta.assignment_type ASC
@@ -1349,9 +1958,9 @@ router.post('/assignments', (req, res) => {
     return;
   }
 
-  const teacherExists = db.prepare('SELECT id FROM users WHERE id = ?').get(teacherIdNum);
+  const teacherExists = db.prepare('SELECT id FROM staff WHERE id = ? AND is_quarantined = 0').get(teacherIdNum);
   if (!teacherExists) {
-    res.status(404).json({ error: 'Teacher user not found.' });
+    res.status(404).json({ error: 'Teacher staff record not found.' });
     return;
   }
 
@@ -1388,7 +1997,6 @@ router.post('/assignments', (req, res) => {
     currentYear?.id || null
   );
 
-  // If this is a class teacher assignment, update class table's class_teacher_id
   if (assignment_type === 'class_teacher') {
     db.prepare('UPDATE classes SET class_teacher_id = ? WHERE id = ?').run(teacherIdNum, classIdNum);
   }
@@ -1429,15 +2037,15 @@ router.get('/academic-authorizations', (req, res) => {
   const { user_id, academic_year_id, is_active } = req.query;
 
   let query = `
-    SELECT asa.*, u.full_name as user_full_name, u.email as user_email, u.role as system_role,
+    SELECT asa.*, u.full_name as user_full_name, u.contact_email as user_email, u.role as system_role,
            ay.name as academic_year_name,
            granter.full_name as granter_name,
            revoker.full_name as revoker_name
     FROM academic_staff_authorizations asa
-    JOIN users u ON asa.user_id = u.id
+    JOIN staff u ON asa.user_id = u.id
     JOIN academic_years ay ON asa.academic_year_id = ay.id
-    JOIN users granter ON asa.granted_by_user_id = granter.id
-    LEFT JOIN users revoker ON asa.revoked_by_user_id = revoker.id
+    JOIN staff granter ON asa.granted_by_user_id = granter.id
+    LEFT JOIN staff revoker ON asa.revoked_by_user_id = revoker.id
     WHERE 1=1
   `;
   const params: any[] = [];
@@ -1568,7 +2176,8 @@ router.get('/backup', (req, res) => {
     'attendance_sessions', 'attendance_records', 'audit_logs',
     'section_head_assignments', 'academic_staff_authorizations',
     'school_periods', 'timetable_settings', 'classroom_period_statuses',
-    'school_information', 'school_daily_period_schedules', 'school_calendar_overrides'
+    'school_information', 'school_daily_period_schedules', 'school_calendar_overrides',
+    'staff_account_links', 'access_requests', 'quarantined_legacy_registrations'
   ];
 
   const existingTables = new Set(
@@ -1580,20 +2189,30 @@ router.get('/backup', (req, res) => {
 
   ensureStaffProfileMetaColumns(db);
 
-  // Explicitly omit password_hash and token_version from user exports
-  const usersSql = req.user!.role === 'super_admin'
-    ? `SELECT id, username, email, full_name, role, is_active, account_status,
-              verified_by_user_id, verified_at, rejected_by_user_id, rejected_at, rejection_reason,
-              suspended_by_user_id, suspended_at, suspension_reason, must_change_password,
-              last_login_at, password_changed_at, email_updated_at, created_at
-       FROM users`
-    : `SELECT id, username, email, full_name, role, is_active, account_status,
-              verified_by_user_id, verified_at, rejected_by_user_id, rejected_at, rejection_reason,
-              suspended_by_user_id, suspended_at, suspension_reason, must_change_password,
-              last_login_at, password_changed_at, email_updated_at, created_at
-       FROM users
-       WHERE role != 'super_admin'`;
-  backupData.users = db.prepare(usersSql).all();
+  // Export staff safely without any credential fields
+  const staffSql = req.user!.role === 'super_admin'
+    ? `SELECT s.id, s.full_name, s.role, s.is_active, s.contact_email, s.is_quarantined,
+              s.suspended_by_staff_id, s.suspended_at, s.suspension_reason, s.created_at, s.updated_at,
+              lc.password_changed_at, lc.email_updated_at
+       FROM staff s
+       LEFT JOIN legacy_credentials lc ON lc.staff_id = s.id AND lc.is_enabled = 1`
+    : `SELECT s.id, s.full_name, s.role, s.is_active, s.contact_email, s.is_quarantined,
+              s.suspended_by_staff_id, s.suspended_at, s.suspension_reason, s.created_at, s.updated_at,
+              lc.password_changed_at, lc.email_updated_at
+       FROM staff s
+       LEFT JOIN legacy_credentials lc ON lc.staff_id = s.id AND lc.is_enabled = 1
+       WHERE s.role != 'super_admin'`;
+  backupData.staff = db.prepare(staffSql).all();
+  backupData.users = backupData.staff;
+
+  // Export user_accounts omitting token_version
+  backupData.user_accounts = db
+    .prepare(
+      `SELECT id, provider, provider_subject, email_snapshot, email_verified,
+              display_name, status, created_at, last_login_at, updated_at
+       FROM user_accounts`
+    )
+    .all();
 
   for (const table of tables) {
     if (existingTables.has(table)) {
@@ -1602,7 +2221,7 @@ router.get('/backup', (req, res) => {
   }
 
   const exportPayload = {
-    version: '1.0.0',
+    version: '2.0.3',
     timestamp: new Date().toISOString(),
     institution: 'SkoolSys Management System',
     data: backupData
@@ -1615,7 +2234,7 @@ router.get('/backup', (req, res) => {
   res.json(exportPayload);
 });
 
-// Restore System Backup (CONTAINMENT GUARD: Disabled for data safety; live transactional restore scheduled for PR-006)
+// Restore System Backup (CONTAINMENT GUARD)
 router.post('/restore', (req, res) => {
   logAudit(
     req.user!.id,
@@ -1634,7 +2253,7 @@ router.post('/restore', (req, res) => {
   });
 });
 
-// Re-seed Database Demo Data (CONTAINMENT GUARD: Disabled in standard API routes to protect school data)
+// Re-seed Database Demo Data (CONTAINMENT GUARD)
 router.post('/reset-seed', (req, res) => {
   logAudit(
     req.user!.id,

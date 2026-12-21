@@ -98,41 +98,106 @@ export function assertCanManageTargetAccount(
 }
 
 /**
- * Retrieves an enriched staff member record combining users, 1:1 staff_profiles,
- * relational class & section assignments, subject teaching allocations, and assignment history.
- * Never returns password_hash.
+ * Retrieves an enriched staff member record combining `staff`, 1:1 `staff_profiles`,
+ * linked account counts, relational class & section assignments, subject allocations,
+ * and assignment history. Never exposes credential hashes.
  */
-export function getEnrichedStaffRecord(userId: number, targetDb: DatabaseSync = db) {
+export function getEnrichedStaffRecord(staffId: number, targetDb: DatabaseSync = db) {
   ensureStaffProfileMetaColumns(targetDb);
 
-  const user = targetDb
+  const staffRow = targetDb
     .prepare(
-      `SELECT u.id, u.username, u.email, u.full_name, u.role, u.is_active,
-              u.account_status, u.verified_by_user_id, u.verified_at,
-              u.rejected_by_user_id, u.rejected_at, u.rejection_reason,
-              u.suspended_by_user_id, u.suspended_at, u.suspension_reason,
-              u.must_change_password, u.last_login_at, u.password_changed_at,
-              u.email_updated_at, u.token_version, u.created_at,
+      `SELECT s.id, s.full_name, s.role, s.is_active, s.contact_email,
+              s.is_quarantined, s.suspended_by_staff_id, s.suspended_at, s.suspension_reason,
+              s.created_at, s.updated_at,
               sp.staff_id, sp.phone_number, sp.description,
               sp.designation, sp.qualifications, sp.joined_date, sp.date_of_birth,
               sp.address, sp.emergency_contact_name, sp.emergency_contact_phone,
               sp.created_at as profile_created_at,
               sp.updated_at as profile_updated_at,
-              verifier.full_name as verified_by_name,
-              rejecter.full_name as rejected_by_name,
-              suspender.full_name as suspended_by_name
-       FROM users u
-       LEFT JOIN staff_profiles sp ON u.id = sp.user_id
-       LEFT JOIN users verifier ON u.verified_by_user_id = verifier.id
-       LEFT JOIN users rejecter ON u.rejected_by_user_id = rejecter.id
-       LEFT JOIN users suspender ON u.suspended_by_user_id = suspender.id
-       WHERE u.id = ?`
+              suspender.full_name as suspended_by_name,
+              lc.username as legacy_username,
+              lc.must_change_password as legacy_must_change_password,
+              lc.password_changed_at as legacy_password_changed_at,
+              lc.email_updated_at as legacy_email_updated_at,
+              ua_leg.last_login_at as legacy_last_login_at,
+              ua_leg.token_version as legacy_token_version
+       FROM staff s
+       LEFT JOIN staff_profiles sp ON s.id = sp.user_id
+       LEFT JOIN staff suspender ON s.suspended_by_staff_id = suspender.id
+       LEFT JOIN legacy_credentials lc ON lc.staff_id = s.id AND lc.is_enabled = 1
+       LEFT JOIN user_accounts ua_leg ON ua_leg.id = lc.account_id
+       WHERE s.id = ?`
     )
-    .get(userId) as any;
+    .get(staffId) as any;
 
-  if (!user) return null;
+  if (!staffRow) return null;
 
-  user.must_change_password = Boolean(user.must_change_password);
+  const linkedAccounts = targetDb
+    .prepare(
+      `SELECT sal.id as link_id, sal.account_id, sal.linked_at,
+              ua.provider, ua.email_snapshot, ua.display_name, ua.status, ua.last_login_at, ua.token_version
+       FROM staff_account_links sal
+       JOIN user_accounts ua ON ua.id = sal.account_id
+       WHERE sal.staff_id = ? AND sal.ended_at IS NULL
+       ORDER BY sal.linked_at DESC, sal.id DESC`
+    )
+    .all(staffId) as Array<{
+      link_id: number;
+      account_id: number;
+      linked_at: string;
+      provider: string;
+      email_snapshot: string | null;
+      display_name: string | null;
+      status: string;
+      last_login_at: string | null;
+      token_version: number;
+    }>;
+
+  const activeLinkedAccounts = linkedAccounts.filter((a) => a.status === 'active');
+  const latestLastLogin = linkedAccounts
+    .map((a) => a.last_login_at)
+    .filter((v): v is string => Boolean(v))
+    .sort()
+    .pop() || staffRow.legacy_last_login_at || null;
+
+  const user: any = {
+    id: staffRow.id,
+    username: staffRow.legacy_username || (staffRow.staff_id ? String(staffRow.staff_id).toLowerCase() : `staff-${staffRow.id}`),
+    email: staffRow.contact_email || null,
+    contact_email: staffRow.contact_email || null,
+    full_name: staffRow.full_name,
+    role: staffRow.role,
+    is_active: staffRow.is_active,
+    is_quarantined: Boolean(staffRow.is_quarantined),
+    account_status: staffRow.is_quarantined ? 'pending_verification' : staffRow.is_active ? 'verified' : 'suspended',
+    suspended_by_user_id: staffRow.suspended_by_staff_id || null,
+    suspended_at: staffRow.suspended_at || null,
+    suspension_reason: staffRow.suspension_reason || null,
+    suspended_by_name: staffRow.suspended_by_name || null,
+    must_change_password: Boolean(staffRow.legacy_must_change_password),
+    last_login_at: latestLastLogin,
+    password_changed_at: staffRow.legacy_password_changed_at || null,
+    email_updated_at: staffRow.legacy_email_updated_at || null,
+    token_version: activeLinkedAccounts[0]?.token_version || staffRow.legacy_token_version || 1,
+    created_at: staffRow.created_at,
+    updated_at: staffRow.updated_at,
+    staff_id: staffRow.staff_id || null,
+    phone_number: staffRow.phone_number || null,
+    description: staffRow.description || null,
+    designation: staffRow.designation || null,
+    qualifications: staffRow.qualifications || null,
+    joined_date: staffRow.joined_date || null,
+    date_of_birth: staffRow.date_of_birth || null,
+    address: staffRow.address || null,
+    emergency_contact_name: staffRow.emergency_contact_name || null,
+    emergency_contact_phone: staffRow.emergency_contact_phone || null,
+    profile_created_at: staffRow.profile_created_at || null,
+    profile_updated_at: staffRow.profile_updated_at || null,
+    linked_accounts: activeLinkedAccounts,
+    linked_accounts_count: activeLinkedAccounts.length,
+    google_accounts_count: activeLinkedAccounts.filter((a) => a.provider === 'google').length
+  };
 
   // 1. Homeroom / Class Teacher assignments (preserving primary class_teacher_id + teacher_assignments)
   user.assigned_classes = targetDb
@@ -153,7 +218,7 @@ export function getEnrichedStaffRecord(userId: number, targetDb: DatabaseSync = 
        )
        ORDER BY grade ASC, name ASC`
     )
-    .all(userId, userId, userId, userId) as any[];
+    .all(staffId, staffId, staffId, staffId) as any[];
 
   // 2. Sectional Head assignments
   user.assigned_sections = targetDb
@@ -164,7 +229,7 @@ export function getEnrichedStaffRecord(userId: number, targetDb: DatabaseSync = 
        WHERE sha.user_id = ?
        ORDER BY s.name ASC`
     )
-    .all(userId) as any[];
+    .all(staffId) as any[];
 
   // 3. Subject teacher allocations (preserved read-only/historical capability)
   user.assigned_subjects = targetDb
@@ -179,7 +244,7 @@ export function getEnrichedStaffRecord(userId: number, targetDb: DatabaseSync = 
        WHERE ta.teacher_id = ? AND ta.assignment_type = 'subject_teacher'
        ORDER BY c.grade ASC, c.name ASC, s.name ASC`
     )
-    .all(userId) as any[];
+    .all(staffId) as any[];
 
   // 4. Assignment history timeline
   try {
@@ -187,12 +252,12 @@ export function getEnrichedStaffRecord(userId: number, targetDb: DatabaseSync = 
       .prepare(
         `SELECT ah.*, actor.full_name as changed_by_name
          FROM assignment_history ah
-         LEFT JOIN users actor ON ah.changed_by_user_id = actor.id
+         LEFT JOIN staff actor ON ah.changed_by_user_id = actor.id
          WHERE ah.staff_user_id = ?
          ORDER BY ah.created_at DESC, ah.id DESC
          LIMIT 25`
       )
-      .all(userId) as any[];
+      .all(staffId) as any[];
   } catch {
     user.assignment_history = [];
   }
@@ -207,18 +272,33 @@ const SELF_AUDIT_ACTIONS = [
   'USER_EMAIL_CHANGE',
   'PASSWORD_CHANGE',
   'REGISTRATION_VERIFIED',
-  'ADMIN_PASSWORD_RESET'
+  'ADMIN_PASSWORD_RESET',
+  'GOOGLE_LOGIN',
+  'ACCOUNT_LINK_APPROVED',
+  'ACCOUNT_LINK_REPLACED',
+  'ACCOUNT_REVOKED'
 ];
 
 /**
  * Builds the complete self-service user session & profile snapshot used across
- * /login, /me, /profile, /email, and /change-password endpoints.
+ * /login, /google, /activate, /me, /profile endpoints.
  */
-export function getSelfAccountSnapshot(userId: number, targetDb: DatabaseSync = db) {
+export function getSelfAccountSnapshot(userId: number, targetDb: DatabaseSync = db, accountId?: number) {
   const record = getEnrichedStaffRecord(userId, targetDb);
   if (!record) return null;
 
   const assignments = getUserAssignments(userId);
+  const activeAccount = accountId
+    ? (targetDb
+        .prepare(
+          `SELECT ua.id as account_id, ua.provider, ua.email_snapshot, ua.display_name, ua.status, ua.token_version,
+                  sal.id as link_id, sal.linked_at
+           FROM user_accounts ua
+           LEFT JOIN staff_account_links sal ON sal.account_id = ua.id AND sal.staff_id = ? AND sal.ended_at IS NULL
+           WHERE ua.id = ?`
+        )
+        .get(userId, accountId) as any)
+    : undefined;
 
   const hasStaffMeta = Boolean(
     record.staff_id ||
@@ -325,6 +405,12 @@ export function getSelfAccountSnapshot(userId: number, targetDb: DatabaseSync = 
     assigned_sections: record.assigned_sections || [],
     assigned_subjects: record.assigned_subjects || [],
     assignment_history: record.assignment_history || [],
+    linked_accounts: record.linked_accounts || [],
+    linked_accounts_count: record.linked_accounts_count || 0,
+    accountId: activeAccount?.account_id ?? null,
+    linkId: activeAccount?.link_id ?? null,
+    authProvider: activeAccount?.provider ?? null,
+    authEmail: activeAccount?.email_snapshot ?? record.email ?? null,
     recent_activity,
     ...assignments
   };

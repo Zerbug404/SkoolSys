@@ -45,6 +45,7 @@ export const MobileClassroomStatus: React.FC<Props> = ({ user, onNavigate }) => 
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [selectedSectionId, setSelectedSectionId] = useState<number | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'not_teaching'>('all');
 
   // Status Action Sheet Modal State
   const [selectedClass, setSelectedClass] = useState<any | null>(null);
@@ -479,11 +480,15 @@ export const MobileClassroomStatus: React.FC<Props> = ({ user, onNavigate }) => 
                       className={`mcs-section-card ${isSectionComplete ? 'complete' : ''}`}
                       role="button"
                       tabIndex={0}
-                      onClick={() => setSelectedSectionId(sec.id)}
+                      onClick={() => {
+                        setSelectedSectionId(sec.id);
+                        setStatusFilter('all');
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
                           setSelectedSectionId(sec.id);
+                          setStatusFilter('all');
                         }
                       }}
                       aria-label={`Section ${sec.name}, ${secChecked} of ${secTotal} classrooms checked. Tap to open.`}
@@ -575,6 +580,33 @@ export const MobileClassroomStatus: React.FC<Props> = ({ user, onNavigate }) => 
           {renderCalendarOverrideNotice()}
           {renderPeriodNotice()}
 
+          {/* Quick Status Filters for Large Sections */}
+          {classes.length > 6 && (
+            <div className="mcs-filter-pills" role="group" aria-label="Filter classrooms by status">
+              <button
+                type="button"
+                className={`mcs-filter-pill ${statusFilter === 'all' ? 'active' : ''}`}
+                onClick={() => setStatusFilter('all')}
+              >
+                All ({classes.length})
+              </button>
+              <button
+                type="button"
+                className={`mcs-filter-pill ${statusFilter === 'pending' ? 'active' : ''}`}
+                onClick={() => setStatusFilter('pending')}
+              >
+                Pending ({classes.filter((c) => !isRecordedClass(c)).length})
+              </button>
+              <button
+                type="button"
+                className={`mcs-filter-pill ${statusFilter === 'not_teaching' ? 'active' : ''}`}
+                onClick={() => setStatusFilter('not_teaching')}
+              >
+                Not Teaching ({classes.filter((c) => c.status === 'not_teaching').length})
+              </button>
+            </div>
+          )}
+
           {/* Classrooms Grid for Selected Section */}
           {classes.length === 0 ? (
             <EmptyState
@@ -584,7 +616,13 @@ export const MobileClassroomStatus: React.FC<Props> = ({ user, onNavigate }) => 
             />
           ) : (
             <main className="mcs-grid" aria-label="Classroom Status Selection Grid">
-              {classes.map((cls) => {
+              {classes
+                .filter((cls) => {
+                  if (statusFilter === 'pending') return !isRecordedClass(cls);
+                  if (statusFilter === 'not_teaching') return cls.status === 'not_teaching';
+                  return true;
+                })
+                .map((cls) => {
                 const isRecorded = isRecordedClass(cls);
                 const effectiveStatus = isRecorded ? cls.status : 'pending';
                 return (
@@ -653,71 +691,73 @@ export const MobileClassroomStatus: React.FC<Props> = ({ user, onNavigate }) => 
               </button>
             </div>
 
-            {/* Conflict Warning */}
-            {conflictData && (
-              <div className="mcs-conflict-banner">
-                <ShieldAlert size={16} className="inline mr-1" />
-                <strong>Status Conflict:</strong> Modified by {conflictData.recordedBy} to "{conflictData.status.replace('_', ' ')}".
-                You may overwrite with your confirmed observation.
-              </div>
-            )}
-
-            {/* 3 Large Action Buttons */}
-            <div className="mcs-button-group">
-              <button
-                type="button"
-                className={`mcs-action-btn btn-green ${pendingStatus === 'teaching' ? 'selected' : ''}`}
-                onClick={() => setPendingStatus('teaching')}
-              >
-                <CheckCircle2 size={24} aria-hidden="true" />
-                <span>Normal Teaching (Green)</span>
-              </button>
-
-              <button
-                type="button"
-                className={`mcs-action-btn btn-red ${pendingStatus === 'not_teaching' ? 'selected' : ''}`}
-                onClick={() => setPendingStatus('not_teaching')}
-              >
-                <XCircle size={24} aria-hidden="true" />
-                <span>Not Teaching (Red)</span>
-              </button>
-
-              <button
-                type="button"
-                className={`mcs-action-btn btn-yellow ${pendingStatus === 'other_activity' ? 'selected' : ''}`}
-                onClick={() => setPendingStatus('other_activity')}
-              >
-                <AlertTriangle size={24} aria-hidden="true" />
-                <span>Other Activity (Yellow)</span>
-              </button>
-            </div>
-
-            {/* Optional Note for Other Activity */}
-            {pendingStatus === 'other_activity' && (
-              <div className="mcs-note-box">
-                <label htmlFor="activity-note-input">Optional Activity Details</label>
-                <input
-                  id="activity-note-input"
-                  type="text"
-                  className="mcs-note-input"
-                  placeholder="e.g. Substitute teacher, School event, Library"
-                  value={activityNote}
-                  onChange={(e) => setActivityNote(e.target.value)}
-                />
-                <div className="mcs-quick-tags">
-                  {['Substitute Teacher', 'School Event', 'Library Period', 'Group Study'].map((tag) => (
-                    <button
-                      key={tag}
-                      type="button"
-                      className="mcs-tag-btn"
-                      onClick={() => setActivityNote(tag)}
-                    >
-                      {tag}
-                    </button>
-                  ))}
+            <div className="mcs-sheet-body">
+              {/* Conflict Warning */}
+              {conflictData && (
+                <div className="mcs-conflict-banner">
+                  <ShieldAlert size={16} className="inline mr-1" />
+                  <strong>Status Conflict:</strong> Modified by {conflictData.recordedBy} to "{conflictData.status.replace('_', ' ')}".
+                  You may overwrite with your confirmed observation.
                 </div>
+              )}
+
+              {/* 3 Large Action Buttons */}
+              <div className="mcs-button-group">
+                <button
+                  type="button"
+                  className={`mcs-action-btn btn-green ${pendingStatus === 'teaching' ? 'selected' : ''}`}
+                  onClick={() => setPendingStatus('teaching')}
+                >
+                  <CheckCircle2 size={24} aria-hidden="true" />
+                  <span>Normal Teaching (Green)</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`mcs-action-btn btn-red ${pendingStatus === 'not_teaching' ? 'selected' : ''}`}
+                  onClick={() => setPendingStatus('not_teaching')}
+                >
+                  <XCircle size={24} aria-hidden="true" />
+                  <span>Not Teaching (Red)</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`mcs-action-btn btn-yellow ${pendingStatus === 'other_activity' ? 'selected' : ''}`}
+                  onClick={() => setPendingStatus('other_activity')}
+                >
+                  <AlertTriangle size={24} aria-hidden="true" />
+                  <span>Other Activity (Yellow)</span>
+                </button>
               </div>
-            )}
+
+              {/* Optional Note for Other Activity */}
+              {pendingStatus === 'other_activity' && (
+                <div className="mcs-note-box">
+                  <label htmlFor="activity-note-input">Optional Activity Details</label>
+                  <input
+                    id="activity-note-input"
+                    type="text"
+                    className="mcs-note-input"
+                    placeholder="e.g. Substitute teacher, School event, Library"
+                    value={activityNote}
+                    onChange={(e) => setActivityNote(e.target.value)}
+                  />
+                  <div className="mcs-quick-tags">
+                    {['Substitute Teacher', 'School Event', 'Library Period', 'Group Study'].map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        className="mcs-tag-btn"
+                        onClick={() => setActivityNote(tag)}
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* Save Buttons */}
             <div className="mcs-save-row">

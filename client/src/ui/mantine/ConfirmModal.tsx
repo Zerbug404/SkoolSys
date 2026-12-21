@@ -49,7 +49,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
       withCloseButton={!loading}
     >
       <Stack gap="lg" pt="xs">
-        <Text size="sm" c="slate.7">
+        <Text size="sm" c="dimmed">
           {message}
         </Text>
 

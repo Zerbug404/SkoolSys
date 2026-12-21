@@ -1120,6 +1120,23 @@
   .kcc-sh-kpi-row {
     grid-template-columns: repeat(2, 1fr);
   }
+
+  .kcc-sh-kpi-row > :nth-child(5):last-child {
+    grid-column: 1 / -1;
+  }
+
+  .kcc-header-button-group {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .kcc-header-button-group .btn {
+    flex: 1 1 auto;
+    min-height: 44px;
+    justify-content: center;
+  }
 }
 
 /* Mobile (480px and below) */
@@ -1148,6 +1165,203 @@
 
   .kcc-homeroom-item {
     flex-direction: column;
-    align-items: flex-start;
+    align-items: stretch;
+    gap: 0.75rem;
   }
+
+  .kcc-homeroom-item > div:last-child,
+  .kcc-teacher-actions-bar {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .kcc-homeroom-item > div:last-child .btn,
+  .kcc-teacher-actions-bar .btn {
+    width: 100%;
+    min-height: 44px;
+    justify-content: center;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   DARK THEME OVERRIDES
+   -------------------------------------------------------------------------- */
+[data-theme='dark'] .kcc-dash-title,
+[data-theme='dark'] .kcc-section-heading,
+[data-theme='dark'] .kcc-kpi-value,
+[data-theme='dark'] .kcc-attention-item-title,
+[data-theme='dark'] .kcc-card-title,
+[data-theme='dark'] .kcc-sec-name,
+[data-theme='dark'] .kcc-sec-mobile-title,
+[data-theme='dark'] .kcc-sec-stat-val,
+[data-theme='dark'] .kcc-inactive-title,
+[data-theme='dark'] .kcc-activity-primary-line,
+[data-theme='dark'] .kcc-sh-kpi-val,
+[data-theme='dark'] .kcc-homeroom-class-name,
+[data-theme='dark'] .kcc-teacher-hero-title {
+  color: var(--text-main);
+}
+
+[data-theme='dark'] .kcc-dash-subtitle,
+[data-theme='dark'] .kcc-dash-date-icon,
+[data-theme='dark'] .kcc-dash-sync-indicator,
+[data-theme='dark'] .kcc-kpi-denom,
+[data-theme='dark'] .kcc-kpi-meta,
+[data-theme='dark'] .kcc-attention-item-desc,
+[data-theme='dark'] .kcc-card-subtitle,
+[data-theme='dark'] .kcc-data-table th,
+[data-theme='dark'] .kcc-sec-sub,
+[data-theme='dark'] .kcc-sec-mobile-sub,
+[data-theme='dark'] .kcc-sec-stat-label,
+[data-theme='dark'] .kcc-table-empty,
+[data-theme='dark'] .kcc-inactive-desc,
+[data-theme='dark'] .kcc-activity-user,
+[data-theme='dark'] .kcc-activity-meta-line,
+[data-theme='dark'] .kcc-activity-empty,
+[data-theme='dark'] .kcc-sh-kpi-label,
+[data-theme='dark'] .kcc-homeroom-meta,
+[data-theme='dark'] .kcc-teacher-hero-desc {
+  color: var(--text-muted);
+}
+
+[data-theme='dark'] .kcc-kpi-label,
+[data-theme='dark'] .kcc-clear-text,
+[data-theme='dark'] .kcc-data-table td,
+[data-theme='dark'] .kcc-sec-head,
+[data-theme='dark'] .kcc-activity-entity,
+[data-theme='dark'] .kcc-sh-strip-title,
+[data-theme='dark'] .kcc-teacher-class-name,
+[data-theme='dark'] .kcc-dash-date-pill {
+  color: #cbd5e1;
+}
+
+[data-theme='dark'] .kcc-dash-date-pill,
+[data-theme='dark'] .kcc-kpi-card,
+[data-theme='dark'] .kcc-attention-item,
+[data-theme='dark'] .kcc-section-attendance-panel,
+[data-theme='dark'] .kcc-classroom-preview-panel,
+[data-theme='dark'] .kcc-activity-section,
+[data-theme='dark'] .kcc-sh-supervisory-card,
+[data-theme='dark'] .kcc-homeroom-card,
+[data-theme='dark'] .kcc-teacher-cockpit-card,
+[data-theme='dark'] .kcc-homeroom-item {
+  background: var(--bg-surface);
+  border-color: var(--border-hover);
+}
+
+[data-theme='dark'] .kcc-kpi-card:hover {
+  border-color: #475569;
+}
+
+[data-theme='dark'] .kcc-dash-view-switcher,
+[data-theme='dark'] .kcc-kpi-icon-wrap,
+[data-theme='dark'] .kcc-kpi-progress-track,
+[data-theme='dark'] .kcc-attention-badge,
+[data-theme='dark'] .kcc-attention-clear-card,
+[data-theme='dark'] .kcc-data-table th,
+[data-theme='dark'] .kcc-sub-badge.pending,
+[data-theme='dark'] .kcc-mini-bar-track,
+[data-theme='dark'] .kcc-sec-mobile-card,
+[data-theme='dark'] .kcc-inactive-icon-wrap,
+[data-theme='dark'] .kcc-activity-user-initial,
+[data-theme='dark'] .kcc-sh-section-pill {
+  background: var(--bg-subtle);
+  border-color: var(--border-hover);
+  color: #cbd5e1;
+}
+
+[data-theme='dark'] .kcc-dash-view-btn {
+  color: var(--text-muted);
+}
+
+[data-theme='dark'] .kcc-dash-view-btn:hover {
+  color: var(--text-main);
+}
+
+[data-theme='dark'] .kcc-dash-view-btn.active {
+  background: #0f172a;
+  color: var(--text-main);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+[data-theme='dark'] .kcc-data-table th,
+[data-theme='dark'] .kcc-data-table td,
+[data-theme='dark'] .kcc-sec-mobile-stats,
+[data-theme='dark'] .kcc-sh-kpi-row {
+  border-color: var(--border-color);
+}
+
+[data-theme='dark'] .kcc-data-table tr:hover td,
+[data-theme='dark'] .kcc-activity-item:hover {
+  background: rgba(30, 41, 59, 0.65);
+}
+
+[data-theme='dark'] .kcc-rate-badge.good,
+[data-theme='dark'] .kcc-sub-badge.completed {
+  background: var(--present-bg);
+  color: #34d399;
+}
+
+[data-theme='dark'] .kcc-rate-badge.fair {
+  background: var(--late-bg);
+  color: #fbbf24;
+}
+
+[data-theme='dark'] .kcc-active-period-banner {
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+[data-theme='dark'] .kcc-active-period-name {
+  color: #93c5fd;
+}
+
+[data-theme='dark'] .kcc-active-period-meta {
+  color: #bfdbfe;
+}
+
+[data-theme='dark'] .kcc-walkthrough-count-card.teaching {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+[data-theme='dark'] .kcc-walkthrough-count-card.teaching .kcc-walkthrough-count-val {
+  color: #34d399;
+}
+
+[data-theme='dark'] .kcc-walkthrough-count-card.not-teaching {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.35);
+}
+[data-theme='dark'] .kcc-walkthrough-count-card.not-teaching .kcc-walkthrough-count-val {
+  color: #f87171;
+}
+
+[data-theme='dark'] .kcc-walkthrough-count-card.alternative {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.35);
+}
+[data-theme='dark'] .kcc-walkthrough-count-card.alternative .kcc-walkthrough-count-val {
+  color: #fbbf24;
+}
+
+[data-theme='dark'] .kcc-walkthrough-count-card.pending {
+  background: var(--bg-subtle);
+  border-color: var(--border-hover);
+}
+[data-theme='dark'] .kcc-walkthrough-count-card.pending .kcc-walkthrough-count-val,
+[data-theme='dark'] .kcc-walkthrough-count-label {
+  color: #cbd5e1;
+}
+
+[data-theme='dark'] .kcc-homeroom-item.submitted {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+[data-theme='dark'] .kcc-alert--danger {
+  background: var(--absent-bg);
+  border-color: var(--absent-border);
+  color: #fca5a5;
 }

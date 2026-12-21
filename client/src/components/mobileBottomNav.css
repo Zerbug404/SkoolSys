@@ -14,7 +14,8 @@
     bottom: 0;
     left: 0;
     right: 0;
-    height: 60px;
+    min-height: 60px;
+    height: auto;
     background-color: var(--bg-surface);
     border-top: 1px solid var(--border-color);
     box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.08);
@@ -39,8 +40,8 @@
     font-size: 0.6875rem;
     font-weight: 600;
     cursor: pointer;
-    padding: 6px 2px calc(6px + env(safe-area-inset-bottom, 0px));
-    min-height: 48px;
+    padding: 6px 2px;
+    min-height: 54px;
     transition: color var(--transition-fast), background-color var(--transition-fast);
     -webkit-tap-highlight-color: transparent;
     position: relative;

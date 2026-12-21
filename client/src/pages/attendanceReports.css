@@ -412,6 +412,56 @@
   }
 }
 
+.reports-control-group--section {
+  min-width: 170px;
+}
+
+.reports-control-group--grade {
+  min-width: 130px;
+}
+
+.reports-control-group--class {
+  flex: 1 1 200px;
+}
+
+.reports-control-group--month {
+  flex: 0 0 140px;
+}
+
+.reports-control-group--year {
+  flex: 0 0 120px;
+}
+
+.reports-control-group--clear {
+  align-self: flex-end;
+}
+
+.reports-mobile-card-list {
+  display: none;
+}
+
+.reports-monthly-scroll {
+  position: relative;
+}
+
+.reports-sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background-color: var(--bg-surface, #ffffff);
+}
+
+.reports-sticky-name {
+  left: 48px;
+  min-width: 140px;
+  box-shadow: 4px 0 6px -4px rgba(15, 23, 42, 0.12);
+}
+
+.reports-monthly-table thead .reports-sticky-col {
+  background-color: var(--bg-subtle, #f8fafc);
+  z-index: 3;
+}
+
 /* Responsive */
 @media (max-width: 768px) {
   .reports-header-card {
@@ -423,9 +473,31 @@
     justify-content: space-between;
   }
 
-  .reports-toolbar-row {
+  .reports-toolbar-row,
+  .reports-daily-filters,
+  .reports-monthly-controls {
     flex-direction: column;
     align-items: stretch;
+    gap: 0.65rem;
+  }
+
+  .reports-control-group--section,
+  .reports-control-group--grade,
+  .reports-control-group--class,
+  .reports-control-group--month,
+  .reports-control-group--year {
+    min-width: 0;
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .reports-control-group--clear {
+    align-self: flex-start;
+  }
+
+  .reports-select {
+    width: 100%;
+    min-height: 42px;
   }
 
   .reports-date-picker-wrap {
@@ -439,4 +511,125 @@
   .reports-date-input {
     width: 100%;
   }
+
+  .reports-desktop-table {
+    display: none;
+  }
+
+  .reports-mobile-card-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.75rem;
+  }
+
+  .reports-mobile-card {
+    border: 1px solid var(--border-color, #e2e8f0);
+    border-radius: 12px;
+    padding: 0.9rem;
+    background: var(--bg-surface, #ffffff);
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+
+  .reports-mobile-card--absent {
+    border-left: 3px solid var(--absent, #dc2626);
+  }
+
+  .reports-mobile-card-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .reports-mobile-card-title {
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: var(--text-main, #0f172a);
+    line-height: 1.3;
+  }
+
+  .reports-mobile-card-sub {
+    font-size: 0.76rem;
+    color: var(--text-muted, #64748b);
+    margin-top: 2px;
+  }
+
+  .reports-mobile-metrics-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.78rem;
+    color: var(--text-muted, #475569);
+    padding-top: 0.35rem;
+    border-top: 1px solid var(--border-color, #f1f5f9);
+  }
+
+  .reports-mobile-progress-row {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+  }
+
+  .reports-mobile-absent-remark {
+    font-size: 0.78rem;
+    color: var(--text-muted, #64748b);
+    background: var(--bg-subtle, #f8fafc);
+    padding: 0.4rem 0.6rem;
+    border-radius: 6px;
+  }
+
+  .reports-mobile-call-link {
+    text-decoration: none;
+    display: block;
+    width: 100%;
+  }
+
+  .reports-mobile-empty {
+    text-align: center;
+    padding: 1.75rem 1rem;
+    color: var(--text-muted, #64748b);
+    font-size: 0.85rem;
+  }
+}
+
+/* Dark Theme Adjustments */
+[data-theme='dark'] .stat-card-icon--green {
+  background: var(--present-bg);
+  color: #34d399;
+}
+
+[data-theme='dark'] .stat-card-icon--blue {
+  background: var(--primary-light);
+  color: #60a5fa;
+}
+
+[data-theme='dark'] .stat-card-icon--red {
+  background: var(--absent-bg);
+  color: #f87171;
+}
+
+[data-theme='dark'] .stat-card-icon--emerald {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+}
+
+[data-theme='dark'] .reports-clear-filter-btn {
+  color: #60a5fa;
+}
+
+[data-theme='dark'] .reports-mobile-metrics-row {
+  border-top-color: var(--border-color);
+  color: var(--text-muted);
+}
+
+[data-theme='dark'] .reports-sticky-col {
+  background-color: var(--bg-surface);
+}
+
+[data-theme='dark'] .reports-monthly-table thead .reports-sticky-col {
+  background-color: var(--bg-subtle);
 }

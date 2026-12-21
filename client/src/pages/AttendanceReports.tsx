@@ -422,7 +422,7 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
                   </div>
                 </div>
 
-                <div className="reports-control-group" style={{ minWidth: 170 }}>
+                <div className="reports-control-group reports-control-group--section">
                   <label className="reports-control-label">Section</label>
                   <select
                     className="form-select reports-select"
@@ -439,7 +439,7 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
                   </select>
                 </div>
 
-                <div className="reports-control-group" style={{ minWidth: 130 }}>
+                <div className="reports-control-group reports-control-group--grade">
                   <label className="reports-control-label">Grade</label>
                   <select
                     className="form-select reports-select"
@@ -491,7 +491,7 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
             </>
           ) : (
             <div className="reports-monthly-controls">
-              <div className="reports-control-group" style={{ minWidth: 170 }}>
+              <div className="reports-control-group reports-control-group--section">
                 <label className="reports-control-label">Section</label>
                 <select
                   className="form-select reports-select"
@@ -508,7 +508,7 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
                 </select>
               </div>
 
-              <div className="reports-control-group" style={{ minWidth: 130 }}>
+              <div className="reports-control-group reports-control-group--grade">
                 <label className="reports-control-label">Grade</label>
                 <select
                   className="form-select reports-select"
@@ -526,7 +526,7 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
               </div>
 
               {(selectedSection !== 'all' || selectedGrade !== 'all') && (
-                <div className="reports-control-group" style={{ alignSelf: 'flex-end' }}>
+                <div className="reports-control-group reports-control-group--clear">
                   <button
                     type="button"
                     className="reports-clear-filter-btn"
@@ -542,7 +542,7 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
                 </div>
               )}
 
-              <div className="reports-control-group" style={{ flex: '1 1 200px' }}>
+              <div className="reports-control-group reports-control-group--class">
                 <label className="reports-control-label">Select Class</label>
                 <select
                   className="form-select reports-select"
@@ -559,7 +559,7 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
                 </select>
               </div>
 
-              <div className="reports-control-group" style={{ flex: '0 0 140px' }}>
+              <div className="reports-control-group reports-control-group--month">
                 <label className="reports-control-label">Month</label>
                 <select
                   className="form-select reports-select"
@@ -581,7 +581,7 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
                 </select>
               </div>
 
-              <div className="reports-control-group" style={{ flex: '0 0 120px' }}>
+              <div className="reports-control-group reports-control-group--year">
                 <label className="reports-control-label">Year</label>
                 <select
                   className="form-select reports-select"
@@ -702,7 +702,7 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
                   )}
                 </div>
 
-                <div className="table-responsive">
+                <div className="reports-desktop-table table-responsive">
                   <table className="data-table">
                     <thead>
                       <tr>
@@ -781,6 +781,64 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
                     </tbody>
                   </table>
                 </div>
+
+                {/* Mobile Breakdown Cards (< 768px) */}
+                <div className="reports-mobile-card-list">
+                  {filteredClasses.length === 0 ? (
+                    <div className="reports-mobile-empty">
+                      No classes match the selected Section and Grade filters.
+                    </div>
+                  ) : (
+                    filteredClasses.map((c: any) => {
+                      const enrolled = Number(c.enrolled_count || 0);
+                      const present = Number(c.present_count || 0);
+                      const absent = Number(c.absent_count || 0);
+                      const pct = enrolled > 0 ? Math.round(((present + Number(c.late_count || 0)) / enrolled) * 100) : 0;
+                      const isSubmitted = c.session_status === 'submitted';
+                      const teacherName = c.class_teacher_name
+                        ? c.class_teacher_name.replace(/^DEMO ONLY:\s*/i, '').replace(/\s*\(Synthetic Teacher\)/i, '').trim()
+                        : 'Unassigned';
+
+                      return (
+                        <div key={`m-cls-${c.class_id}`} className="reports-mobile-card">
+                          <div className="reports-mobile-card-top">
+                            <div>
+                              <div className="reports-mobile-card-title">
+                                {c.class_name}
+                                {homeroomClassIdSet.has(Number(c.class_id)) && (
+                                  <Badge color="indigo" variant="light" size="xs" ml={6}>Homeroom</Badge>
+                                )}
+                              </div>
+                              <div className="reports-mobile-card-sub">{teacherName}</div>
+                            </div>
+                            <Badge color={isSubmitted ? 'green' : 'yellow'} variant="light" size="sm">
+                              {isSubmitted ? 'Submitted' : c.session_status === 'draft' ? 'Draft' : 'Pending'}
+                            </Badge>
+                          </div>
+
+                          <div className="reports-mobile-metrics-row">
+                            <span>Enrolled: <strong>{enrolled}</strong></span>
+                            <span style={{ color: 'var(--present)' }}>Present: <strong>{present}</strong></span>
+                            <span style={{ color: 'var(--absent)' }}>Absent: <strong>{absent}</strong></span>
+                          </div>
+
+                          <div className="reports-mobile-progress-row">
+                            <Progress
+                              value={pct}
+                              color={pct >= 80 ? 'green' : pct >= 50 ? 'yellow' : 'red'}
+                              size="sm"
+                              radius="xl"
+                              style={{ flex: 1 }}
+                            />
+                            <Text size="xs" fw={700}>
+                              {isSubmitted && enrolled > 0 ? `${pct}%` : '—'}
+                            </Text>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               </Paper>
 
               {/* Absent Students Contact Directory */}
@@ -797,7 +855,7 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
                   </Badge>
                 </div>
 
-                <div className="table-responsive">
+                <div className="reports-desktop-table table-responsive">
                   <table className="data-table">
                     <thead>
                       <tr>
@@ -852,6 +910,53 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
                     </tbody>
                   </table>
                 </div>
+
+                {/* Mobile Absentee Call Cards (< 768px) */}
+                <div className="reports-mobile-card-list">
+                  {filteredAbsentStudents.length === 0 ? (
+                    <div className="reports-mobile-empty">
+                      No absent students recorded for this date{selectedSection !== 'all' || selectedGrade !== 'all' ? ' in selected filters' : ''}.
+                    </div>
+                  ) : (
+                    filteredAbsentStudents.map((st: any) => (
+                      <div key={`m-abs-${st.id}`} className="reports-mobile-card reports-mobile-card--absent">
+                        <div className="reports-mobile-card-top">
+                          <div>
+                            <div className="reports-mobile-card-title">{st.full_name}</div>
+                            <div className="reports-mobile-card-sub">
+                              Index #{st.admission_no} &bull; {st.guardian_name || 'Guardian N/A'}
+                            </div>
+                          </div>
+                          <Badge color="gray" variant="light" size="sm">{st.class_name}</Badge>
+                        </div>
+
+                        <div className="reports-mobile-absent-remark">
+                          Reason: {st.remarks || 'No reason specified'}
+                        </div>
+
+                        {st.guardian_phone ? (
+                          <a
+                            href={`tel:${st.guardian_phone}`}
+                            className="reports-mobile-call-link"
+                          >
+                            <Button
+                              variant="light"
+                              color="blue"
+                              fullWidth
+                              size="sm"
+                              style={{ minHeight: 44 }}
+                              leftSection={<Phone size={15} />}
+                            >
+                              Call {st.guardian_phone}
+                            </Button>
+                          </a>
+                        ) : (
+                          <Text size="xs" c="dimmed">Guardian phone not provided</Text>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
               </Paper>
             </>
           )}
@@ -893,12 +998,12 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
           {loadingMonthly ? (
             <LoadingState message="Loading monthly register matrix..." minHeight={240} />
           ) : (
-            <div className="table-responsive">
-              <table className="data-table" style={{ fontSize: '0.8rem' }}>
+            <div className="table-responsive reports-monthly-scroll">
+              <table className="data-table reports-monthly-table" style={{ fontSize: '0.8rem' }}>
                 <thead>
                   <tr>
-                    <th style={{ width: 50 }}>Roll</th>
-                    <th>Student Name</th>
+                    <th className="reports-sticky-col reports-sticky-roll" style={{ width: 50 }}>Roll</th>
+                    <th className="reports-sticky-col reports-sticky-name">Student Name</th>
                     {monthlyData?.sessions?.map((sess: any) => {
                       const calOv = monthlyCalendarOverrides[sess.date];
                       const ovBg =
@@ -969,8 +1074,8 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
 
                     return (
                       <tr key={st.id}>
-                        <td><strong>#{st.roll_number || '-'}</strong></td>
-                        <td>
+                        <td className="reports-sticky-col reports-sticky-roll"><strong>#{st.roll_number || '-'}</strong></td>
+                        <td className="reports-sticky-col reports-sticky-name">
                           <div style={{ fontWeight: 600 }}>{st.full_name}</div>
                           <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{st.admission_no}</div>
                         </td>

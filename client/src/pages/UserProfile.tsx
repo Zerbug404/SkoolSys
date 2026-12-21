@@ -447,7 +447,7 @@ export const UserProfile: React.FC<UserProfileProps> = ({
 
         {/* Profile Navigation Tabs */}
         <Tabs value={activeTab} onChange={setActiveTab} variant="outline" radius="md">
-          <Tabs.List style={{ marginBottom: '1.25rem', backgroundColor: 'var(--bg-surface, #fff)' }}>
+          <Tabs.List style={{ marginBottom: '1.25rem', backgroundColor: 'var(--bg-surface, #fff)', overflowX: 'auto', flexWrap: 'nowrap' }}>
             <Tabs.Tab value="details" leftSection={<User size={16} />}>
               Profile &amp; Contact
             </Tabs.Tab>
@@ -555,6 +555,42 @@ export const UserProfile: React.FC<UserProfileProps> = ({
           {/* TAB 2: EMAIL & PASSWORD SECURITY MANAGEMENT                      */}
           {/* ================================================================ */}
           <Tabs.Panel value="security">
+            {freshUser?.authProvider === 'google' ? (
+              <Stack gap="lg">
+                <Paper p="lg" radius="md" withBorder>
+                  <Stack gap="md">
+                    <Group justify="space-between" wrap="wrap">
+                      <div>
+                        <Text fw={600} size="md">
+                          Google Sign-In Account Identity
+                        </Text>
+                        <Text size="xs" c="dimmed">
+                          Signed in with Google: <strong>{freshUser?.authEmail || freshUser?.email}</strong>
+                        </Text>
+                      </div>
+                      <Badge color="blue" variant="light" size="sm">
+                        Managed by Google
+                      </Badge>
+                    </Group>
+                    <Divider />
+                    <Text size="sm" c="dimmed">
+                      Your login credentials and two-step verification are managed through your Google account. To add a backup Google account or replace a lost account, contact a school administrator via User Management.
+                    </Text>
+                    {(freshUser?.linked_accounts || []).length > 0 && (
+                      <Stack gap="xs">
+                        <Text size="xs" fw={600} c="dimmed">Active Linked Logins ({freshUser.linked_accounts.length})</Text>
+                        {freshUser.linked_accounts.map((acc: any) => (
+                          <Group key={acc.link_id} justify="space-between">
+                            <Text size="sm">{acc.email_snapshot || acc.display_name || `Account #${acc.account_id}`}</Text>
+                            <Badge size="xs" variant="outline">{acc.provider}</Badge>
+                          </Group>
+                        ))}
+                      </Stack>
+                    )}
+                  </Stack>
+                </Paper>
+              </Stack>
+            ) : (
             <Stack gap="lg">
               {/* Card A: Update Login Email */}
               <Paper p="lg" radius="md" withBorder style={{ position: 'relative' }}>
@@ -725,6 +761,7 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                 </form>
               </Paper>
             </Stack>
+            )}
           </Tabs.Panel>
 
           {/* ================================================================ */}

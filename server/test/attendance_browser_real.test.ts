@@ -214,10 +214,15 @@ describe('PR-004: Genuine Automated Browser E2E Tests (Real Chromium & Productio
         localStorage.setItem('skoolsys_token', 'synth-jwt-token-pr004');
       }
       if (!localStorage.getItem('skoolsys_user')) {
+        localStorage.setItem('skoolsys_session_type', 'school');
+        localStorage.setItem('skoolsys_last_online_verified_at', String(Date.now()));
         localStorage.setItem(
           'skoolsys_user',
           JSON.stringify({
             id: 2,
+            staffId: 2,
+            accountId: 2,
+            linkId: 2,
             username: 'synth_class_teacher',
             full_name: 'Synthetic Class Teacher',
             role: 'teacher',
@@ -245,6 +250,9 @@ describe('PR-004: Genuine Automated Browser E2E Tests (Real Chromium & Productio
         body: JSON.stringify({
           user: {
             id: activeRole === 'admin' ? 1 : 2,
+            staffId: activeRole === 'admin' ? 1 : 2,
+            accountId: activeRole === 'admin' ? 1 : 2,
+            linkId: activeRole === 'admin' ? 1 : 2,
             username: activeRole === 'admin' ? 'synth_admin' : 'synth_class_teacher',
             full_name: activeRole === 'admin' ? 'Synthetic Administrator' : 'Synthetic Class Teacher',
             role: activeRole,
@@ -451,23 +459,30 @@ describe('PR-004: Genuine Automated Browser E2E Tests (Real Chromium & Productio
     });
 
     const loginUser = {
-      id: 2, username: 'synthetic_teacher', role: 'teacher', full_name: 'Synthetic Teacher',
+      id: 2, staffId: 2, accountId: 2, linkId: 2,
+      username: 'synthetic_teacher', role: 'teacher', full_name: 'Synthetic Teacher',
       assignedClassIds: [], classTeacherClassIds: []
     };
     await page.route(url => url.pathname.startsWith('/api/'), async route => {
-      if (new URL(route.request().url()).pathname === '/api/auth/login') {
+      const p = new URL(route.request().url()).pathname;
+      if (p === '/api/auth/config') {
+        await route.fulfill({
+          json: { googleEnabled: false, legacyLoginEnabled: true, legacyAdminRecoveryEnabled: false }
+        });
+      } else if (p === '/api/auth/login') {
         await route.fulfill({ json: { token: 'synthetic-browser-fixture', user: loginUser } });
       } else {
         await route.fulfill({ json: {} });
       }
     });
+    await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByLabel('Email Address').fill('synthetic@fixture.test');
     await page.locator('input[type="password"]').first().fill('Synthetic123');
     await page.locator('button[type="submit"]').click();
     await page.locator('.app-container').waitFor();
     await page.waitForFunction(dbName => {
       return indexedDB.databases().then(databases =>
-        databases.some(database => database.name === dbName && database.version === 2) &&
+        databases.some(database => database.name === dbName && database.version === 3) &&
         localStorage.getItem('skoolsys_pending_queue') === null
       );
     }, OFFLINE_DB_NAME);
@@ -476,7 +491,7 @@ describe('PR-004: Genuine Automated Browser E2E Tests (Real Chromium & Productio
     const upgradeResult = await page.evaluate(async (dbName) => {
       // Read back stores to verify quarantine and migration results
       return new Promise<any>((resolve, reject) => {
-        const req = indexedDB.open(dbName, 2);
+        const req = indexedDB.open(dbName);
         req.onsuccess = (ev: any) => {
           try {
             const db = ev.target.result;
@@ -658,7 +673,7 @@ describe('PR-004: Genuine Automated Browser E2E Tests (Real Chromium & Productio
     // 11. Read real IndexedDB pending_attendance store
     const queuedDrafts = await page.evaluate(async (dbName) => {
       return new Promise<any[]>((resolve, reject) => {
-        const req = indexedDB.open(dbName, 2);
+        const req = indexedDB.open(dbName);
         req.onsuccess = (e: any) => {
           const db = e.target.result;
           const tx = db.transaction('pending_attendance', 'readonly');
@@ -706,17 +721,20 @@ describe('PR-004: Genuine Automated Browser E2E Tests (Real Chromium & Productio
     // Seed production skoolsys_offline_db with 2 accounts: Kamal (user 10) and Fatima (user 20)
     const result = await page.evaluate(async (dbName) => {
       return new Promise<any>((resolve, reject) => {
-        const req = indexedDB.open(dbName, 2);
+        const req = indexedDB.open(dbName);
         req.onsuccess = (e: any) => {
           const db = e.target.result;
           const tx = db.transaction(['pending_attendance', 'cached_rosters'], 'readwrite');
           const pStore = tx.objectStore('pending_attendance');
           const rStore = tx.objectStore('cached_rosters');
 
-          // Kamal (user 10) work
+          // Kamal (user 10, account 10, link 10) work
           pStore.put({
             clientMutationId: 'mut-kamal-101',
             schoolId: 'kcc',
+            accountId: 10,
+            staffId: 10,
+            linkId: 10,
             userId: 10,
             academicYearId: 1,
             classId: 5,
@@ -726,8 +744,11 @@ describe('PR-004: Genuine Automated Browser E2E Tests (Real Chromium & Productio
             status: 'pending'
           });
           rStore.put({
-            key: 'kcc:10:1:5:2026-05-18',
+            key: 'kcc:10:10:10:1:5:2026-05-18',
             schoolId: 'kcc',
+            accountId: 10,
+            staffId: 10,
+            linkId: 10,
             userId: 10,
             academicYearId: 1,
             classId: 5,
@@ -736,10 +757,13 @@ describe('PR-004: Genuine Automated Browser E2E Tests (Real Chromium & Productio
             cachedAt: new Date().toISOString()
           });
 
-          // Fatima (user 20) work
+          // Fatima (user 20, account 20, link 20) work
           pStore.put({
             clientMutationId: 'mut-fatima-201',
             schoolId: 'kcc',
+            accountId: 20,
+            staffId: 20,
+            linkId: 20,
             userId: 20,
             academicYearId: 1,
             classId: 6,
@@ -749,8 +773,11 @@ describe('PR-004: Genuine Automated Browser E2E Tests (Real Chromium & Productio
             status: 'pending'
           });
           rStore.put({
-            key: 'kcc:20:1:6:2026-05-18',
+            key: 'kcc:20:20:20:1:6:2026-05-18',
             schoolId: 'kcc',
+            accountId: 20,
+            staffId: 20,
+            linkId: 20,
             userId: 20,
             academicYearId: 1,
             classId: 6,
@@ -763,7 +790,7 @@ describe('PR-004: Genuine Automated Browser E2E Tests (Real Chromium & Productio
             // Simulate Kamal logging out: purge Kamal's cached rosters per KCC non-destructive logout policy
             const logoutTx = db.transaction('cached_rosters', 'readwrite');
             const logoutStore = logoutTx.objectStore('cached_rosters');
-            logoutStore.delete('kcc:10:1:5:2026-05-18');
+            logoutStore.delete('kcc:10:10:10:1:5:2026-05-18');
 
             logoutTx.oncomplete = () => {
               // Read back stores to verify isolation and retention
@@ -1092,7 +1119,7 @@ describe('PR-004: Genuine Automated Browser E2E Tests (Real Chromium & Productio
 
     await page.evaluate(async (dbName) => {
       return new Promise<void>((resolve, reject) => {
-        const req = indexedDB.open(dbName, 2);
+        const req = indexedDB.open(dbName);
         req.onsuccess = (e: any) => {
           const db = e.target.result;
           const tx = db.transaction(['pending_attendance', 'quarantined_attendance'], 'readwrite');
@@ -1103,6 +1130,9 @@ describe('PR-004: Genuine Automated Browser E2E Tests (Real Chromium & Productio
           store.put({
             clientMutationId: 'stale-mut-8d-absent',
             schoolId: 'kcc',
+            accountId: 2,
+            staffId: 2,
+            linkId: 2,
             userId: 2,
             academicYearId: 1,
             classId: 5,
@@ -1208,6 +1238,9 @@ describe('PR-004: Genuine Automated Browser E2E Tests (Real Chromium & Productio
         'skoolsys_user',
         JSON.stringify({
           id: 1,
+          staffId: 1,
+          accountId: 1,
+          linkId: 1,
           username: 'synth_admin',
           full_name: 'Synthetic Administrator',
           role: 'admin'
@@ -1283,6 +1316,8 @@ describe('PR-004: Genuine Automated Browser E2E Tests (Real Chromium & Productio
         ({ token, user }) => {
           localStorage.setItem('skoolsys_token', token);
           localStorage.setItem('skoolsys_user', JSON.stringify(user));
+          localStorage.setItem('skoolsys_session_type', 'school');
+          localStorage.setItem('skoolsys_last_online_verified_at', String(Date.now()));
         },
         { token: authToken, user: authUser }
       );

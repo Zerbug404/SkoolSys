@@ -1,13 +1,27 @@
 import React, { useState, useEffect, useRef, useCallback, Suspense, lazy } from 'react';
-import { getCurrentUser, clearAuthSession, setAuthSession, getAuthToken, getAuthTokenExpiry, invalidateAuthSession, isAuthStorageEvent, api } from './api/client';
+import {
+  getCurrentUser,
+  clearAuthSession,
+  setAuthSession,
+  getAuthToken,
+  getAuthTokenExpiry,
+  getSessionType,
+  getAccessState,
+  isOfflineSessionWithinValidity,
+  markOnlineSessionVerified,
+  invalidateAuthSession,
+  isAuthStorageEvent,
+  api
+} from './api/client';
 import { Login } from './pages/Login';
+import { AccessOnboarding } from './pages/AccessOnboarding';
 import { Sidebar } from './components/Sidebar';
 import { Navbar } from './components/Navbar';
 import { OfflineBanner } from './components/OfflineBanner';
 import { getUnsyncedWorkSummary, clearCachedRostersForUser } from './api/offlineQueue';
 import { ToastProvider } from './ui';
 import { isUserSectionHead, isUserAdmin } from './utils/authUtils';
-import { Modal, PasswordInput, Button, Stack, Alert, Text } from '@mantine/core';
+import { Modal, PasswordInput, Button, Stack, Alert, Text, useMantineColorScheme } from '@mantine/core';
 import { KeyRound, AlertTriangle } from 'lucide-react';
 import { ErrorState, LoadingState, PageContainer } from './ui/mantine';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -17,6 +31,7 @@ const Students = lazy(() => import('./pages/Students').then((m) => ({ default: m
 const Attendance = lazy(() => import('./pages/Attendance').then((m) => ({ default: m.Attendance })));
 const AttendanceReports = lazy(() => import('./pages/AttendanceReports').then((m) => ({ default: m.AttendanceReports })));
 const AdminSettings = lazy(() => import('./pages/AdminSettings').then((m) => ({ default: m.AdminSettings })));
+const UserManagement = lazy(() => import('./pages/UserManagement').then((m) => ({ default: m.UserManagement })));
 const SchoolSettings = lazy(() => import('./pages/SchoolSettings').then((m) => ({ default: m.SchoolSettings })));
 const UserProfile = lazy(() => import('./pages/UserProfile').then((m) => ({ default: m.UserProfile })));
 const AuditLogs = lazy(() => import('./pages/AuditLogs').then((m) => ({ default: m.AuditLogs })));
@@ -35,6 +50,7 @@ const VALID_TABS = [
   'attendance-reports',
   'classroom-status',
   'mobile-classroom-status',
+  'user-management',
   'admin',
   'settings',
   'profile',
@@ -47,7 +63,24 @@ function getInitialTab(): string {
 }
 
 export function App() {
-  const [user, setUser] = useState<any | null>(() => (getAuthTokenExpiry(getAuthToken()) ?? Infinity) <= Date.now() ? null : getCurrentUser());
+  const [sessionType, setSessionType] = useState<'school' | 'restricted' | null>(() => {
+    const tok = getAuthToken();
+    if (!tok || (getAuthTokenExpiry(tok) ?? Infinity) <= Date.now()) return null;
+    return getSessionType();
+  });
+  const [restrictedAccess, setRestrictedAccess] = useState<any | null>(() =>
+    getSessionType() === 'restricted' ? getAccessState() : null
+  );
+  const [user, setUser] = useState<any | null>(() => {
+    const tok = getAuthToken();
+    if (!tok || (getAuthTokenExpiry(tok) ?? Infinity) <= Date.now()) return null;
+    if (getSessionType() !== 'school') return null;
+    if (!navigator.onLine && !isOfflineSessionWithinValidity()) {
+      clearAuthSession();
+      return null;
+    }
+    return getCurrentUser();
+  });
   const [currentTab, setCurrentTab] = useState<string>(getInitialTab);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
@@ -56,6 +89,7 @@ export function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     return (localStorage.getItem('skoolsys_theme') as 'light' | 'dark') || 'light';
   });
+  const { setColorScheme } = useMantineColorScheme();
   const [forcePassCurrent, setForcePassCurrent] = useState('');
   const [forcePassNew, setForcePassNew] = useState('');
   const [forcePassConfirm, setForcePassConfirm] = useState('');
@@ -107,8 +141,9 @@ export function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     document.documentElement.setAttribute('data-mantine-color-scheme', theme);
+    setColorScheme(theme);
     localStorage.setItem('skoolsys_theme', theme);
-  }, [theme]);
+  }, [theme, setColorScheme]);
 
   useEffect(() => {
     const refreshSession = () => {
@@ -118,16 +153,20 @@ export function App() {
         invalidateAuthSession(token);
         return;
       }
-      const next = getCurrentUser();
-      if (previous?.id !== next?.id) {
+      const nextType = getSessionType();
+      const nextAccess = nextType === 'restricted' ? getAccessState() : null;
+      const next = nextType === 'school' ? getCurrentUser() : null;
+      if (previous?.id !== next?.id || previous?.accountId !== next?.accountId || previous?.linkId !== next?.linkId) {
         navGuardRef.current = null;
-        if (previous?.id) void clearCachedRostersForUser(previous.id);
+        if (previous?.id) void clearCachedRostersForUser(previous.id, undefined, previous.accountId, previous.linkId);
       }
       displayedUser.current = next;
+      setSessionType(nextType);
+      setRestrictedAccess(nextAccess);
       setUser(next);
     };
     const handleAuthInvalid = () => {
-      setSignOutNotice('Your session has expired. Sign in again to continue.');
+      setSignOutNotice('Your session has expired or been revoked. Sign in again to continue.');
       refreshSession();
     };
     const handleStorage = (event: StorageEvent) => {
@@ -136,17 +175,25 @@ export function App() {
     window.addEventListener('auth-invalid', handleAuthInvalid);
     window.addEventListener('storage', handleStorage);
 
-    // Verify session on startup if a session exists
-    if (getCurrentUser()) {
+    // Verify session on startup if a school session exists; enforce bounded offline validity when offline
+    if (getSessionType() === 'school' && getCurrentUser()) {
       const token = getAuthToken();
-      api.getMe().then((res) => {
-        if (res.user && token === getAuthToken() && !signingOut.current) {
-          displayedUser.current = res.user;
-          setUser(res.user);
-        }
-      }).catch(() => {
-        // Keep local user if network is down
-      });
+      if (navigator.onLine) {
+        api.getMe().then((res) => {
+          if (res.user && token === getAuthToken() && !signingOut.current) {
+            markOnlineSessionVerified();
+            displayedUser.current = res.user;
+            setUser(res.user);
+          }
+        }).catch(() => {
+          // Keep local user only if within bounded offline validity when network fails
+          if (!isOfflineSessionWithinValidity()) {
+            invalidateAuthSession(token);
+          }
+        });
+      } else if (!isOfflineSessionWithinValidity()) {
+        invalidateAuthSession(token);
+      }
     }
 
     return () => {
@@ -186,7 +233,7 @@ export function App() {
     setSignOutNotice('');
     if (user?.id) {
       try {
-        const summary = await getUnsyncedWorkSummary(user.id);
+        const summary = await getUnsyncedWorkSummary(user.id, user.accountId, user.linkId);
         if (summary.hasUnsyncedWork) {
           const breakdown: string[] = [];
           if (summary.pending > 0) breakdown.push(`${summary.pending} pending sync`);
@@ -200,8 +247,8 @@ export function App() {
             `Notice: Unsynced attendance records are stored locally on this computer:\n\n` +
             breakdown.map((b) => ` • ${b}`).join('\n') +
             `\n\nTotal: ${summary.total} unsynced item(s).\n\n` +
-            `These records are securely partitioned for user "${user.username}" and will be retained without data loss.\n` +
-            `They will NOT sync to the school server until you log in again.\n\n` +
+            `These records are securely partitioned for account "${user.email || user.username}" and will be retained without data loss.\n` +
+            `They will NOT sync to the school server until this linked account signs in again.\n\n` +
             `Do you wish to proceed with logout?`
           );
           if (!proceed) {
@@ -226,10 +273,12 @@ export function App() {
       clearAuthSession();
       displayedUser.current = null;
       navGuardRef.current = null;
+      setSessionType(null);
+      setRestrictedAccess(null);
       setUser(null);
       setCurrentTab('dashboard');
     }
-    if (user?.id) await clearCachedRostersForUser(user.id);
+    if (user?.id) await clearCachedRostersForUser(user.id, undefined, user.accountId, user.linkId);
     signingOut.current = false;
   };
 
@@ -278,12 +327,42 @@ export function App() {
     }
   };
 
+  if (sessionType === 'restricted' && restrictedAccess) {
+    return (
+      <AccessOnboarding
+        initialAccess={restrictedAccess}
+        onActivated={(activatedUser) => {
+          displayedUser.current = activatedUser;
+          setSignOutNotice('');
+          setRestrictedAccess(null);
+          setSessionType('school');
+          setUser(activatedUser);
+        }}
+        onSwitchAccount={handleLogout}
+      />
+    );
+  }
+
   if (!user) {
-    return <Login notice={signOutNotice} onLoginSuccess={(next) => {
-      displayedUser.current = next;
-      setSignOutNotice('');
-      setUser(next);
-    }} />;
+    return (
+      <Login
+        notice={signOutNotice}
+        onLoginSuccess={(next) => {
+          displayedUser.current = next;
+          setSignOutNotice('');
+          setRestrictedAccess(null);
+          setSessionType('school');
+          setUser(next);
+        }}
+        onRestrictedLogin={(access) => {
+          displayedUser.current = null;
+          setSignOutNotice('');
+          setUser(null);
+          setRestrictedAccess(access);
+          setSessionType('restricted');
+        }}
+      />
+    );
   }
 
   const getPageTitle = () => {
@@ -298,6 +377,7 @@ export function App() {
       case 'attendance-reports': return 'Attendance Reports & Registry';
       case 'classroom-status': return 'Live Classroom Status Monitoring';
       case 'mobile-classroom-status': return 'Section Head Walkthrough';
+      case 'user-management': return 'User Management & Google Linking';
       case 'admin': return 'School Administration & Security';
       case 'settings': return 'School Settings & Configuration';
       case 'profile': return 'User Profile & Account Security';
@@ -307,7 +387,7 @@ export function App() {
   };
 
   return (
-    <ToastProvider key={user.id}>
+    <ToastProvider key={`${user.id}:${user.accountId ?? 0}:${user.linkId ?? 0}`}>
       <div className="app-container">
         <Sidebar
           currentTab={currentTab}
@@ -423,9 +503,23 @@ export function App() {
                 </PageContainer>
               )
             )}
+            {currentTab === 'user-management' && (
+              isUserAdmin(user) ? (
+                <UserManagement user={user} onNavigate={handleNavigate} />
+              ) : (
+                <PageContainer>
+                  <ErrorState
+                    title="Administrative Access Required"
+                    message="Google access verification and account linking are restricted to authorized school administrators."
+                    onRetry={() => handleNavigate('dashboard')}
+                    retryLabel="Return to Dashboard"
+                  />
+                </PageContainer>
+              )
+            )}
             {currentTab === 'admin' && (
               isUserAdmin(user) ? (
-                <AdminSettings initialTab="users" user={user} onNavigate={handleNavigate} />
+                <AdminSettings initialTab="sections" user={user} onNavigate={handleNavigate} />
               ) : (
                 <PageContainer>
                   <ErrorState

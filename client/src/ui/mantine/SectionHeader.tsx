@@ -21,7 +21,7 @@ export const SectionHeader: React.FC<SectionHeaderProps> = ({
       <Group justify="space-between" align="center" wrap="wrap" gap="sm">
         <Stack gap={2}>
           <Group gap="xs" align="center">
-            <Text fw={600} size="md" c="slate.8">
+            <Text fw={600} size="md" c="var(--text-main)">
               {title}
             </Text>
             {badge}
