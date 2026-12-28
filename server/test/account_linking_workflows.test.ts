@@ -7,6 +7,7 @@ import { setupIsolatedTestDb, teardownIsolatedTestDb, TestFixtureData } from './
 import { startTestServer, TestServerInstance } from './helpers/testServer.js';
 import { db, closeDatabase } from '../src/db/database.js';
 import { setGoogleTokenVerifierForTest } from '../src/services/googleAuthService.js';
+import { getColomboCivilDate } from '../src/utils/dateUtils.js';
 
 describe('Staff Account Linking: 1:N Multi-Account, Explicit Replace, Revoke, Race Safety & CLI Bootstrap', () => {
   let fixtures: TestFixtureData;
@@ -254,8 +255,9 @@ describe('Staff Account Linking: 1:N Multi-Account, Explicit Replace, Revoke, Ra
     assert.equal(actB.status, 200);
     tokenB = (await actB.json()).token;
 
-    // Account A marks draft attendance on 2026-05-18; Account B updates it -> distinct acting_account_id recorded
-    const sesGetA = await server.request(`/api/attendance/session?classId=${fixtures.testClassA.id}&date=2026-05-18`, {
+    // Account A marks draft attendance for today; Account B updates it -> distinct acting_account_id recorded
+    const attendanceDate = getColomboCivilDate();
+    const sesGetA = await server.request(`/api/attendance/session?classId=${fixtures.testClassA.id}&date=${attendanceDate}`, {
       headers: { Authorization: `Bearer ${tokenA}` }
     });
     assert.equal(sesGetA.status, 200);
@@ -266,7 +268,7 @@ describe('Staff Account Linking: 1:N Multi-Account, Explicit Replace, Revoke, Ra
       headers: { Authorization: `Bearer ${tokenA}` },
       body: {
         classId: fixtures.testClassA.id,
-        date: '2026-05-18',
+        date: attendanceDate,
         mode: 'draft',
         baseRevision: rev0,
         clientMutationId: '11111111-1111-4111-8111-111111111111',
@@ -285,7 +287,7 @@ describe('Staff Account Linking: 1:N Multi-Account, Explicit Replace, Revoke, Ra
       headers: { Authorization: `Bearer ${tokenB}` },
       body: {
         classId: fixtures.testClassA.id,
-        date: '2026-05-18',
+        date: attendanceDate,
         mode: 'submitted',
         baseRevision: markAData.revision,
         clientMutationId: '22222222-2222-4222-8222-222222222222',

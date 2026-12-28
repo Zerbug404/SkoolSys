@@ -289,12 +289,16 @@ export const api = {
     apiFetch(`/api/academic/classes/${id}`, { method: 'DELETE' }),
   createSubject: (payload: any) =>
     apiFetch('/api/academic/subjects', { method: 'POST', body: JSON.stringify(payload) }),
-  getStudents: (params: { q?: string; grade?: number; classId?: number; status?: string } = {}) => {
+  getStudents: (
+    params: { q?: string; grade?: number; classId?: number; status?: string; unassigned?: boolean; missingData?: boolean } = {}
+  ) => {
     const query = new URLSearchParams();
     if (params.q) query.set('q', params.q);
     if (params.grade) query.set('grade', String(params.grade));
     if (params.classId) query.set('classId', String(params.classId));
     if (params.status) query.set('status', params.status);
+    if (params.unassigned) query.set('unassigned', '1');
+    if (params.missingData) query.set('missingData', '1');
     return apiFetch(`/api/students?${query.toString()}`);
   },
   getStudent: (id: number) => apiFetch(`/api/students/${id}`),
@@ -302,10 +306,94 @@ export const api = {
     apiFetch('/api/students', { method: 'POST', body: JSON.stringify(payload) }),
   updateStudent: (id: number, payload: any) =>
     apiFetch(`/api/students/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
-  importCsv: (rows: any[], execute: boolean = false) =>
+  getStudentExportCapabilities: () => apiFetch('/api/students/export-capabilities'),
+  getStudentIntegrityCheck: () => apiFetch('/api/students/integrity-check'),
+  getStudentImportBatches: (limit: number = 25) =>
+    apiFetch(`/api/students/import-batches?limit=${limit}`),
+  downloadStudentImportTemplate: async (
+    mode: 'create' | 'update' = 'create'
+  ): Promise<{ blob: Blob; filename: string }> => {
+    const token = getAuthToken();
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const response = await fetch(`/api/students/import-template?mode=${mode}`, { headers });
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      throw new HttpError(
+        response.status,
+        errData.error || 'Failed to download CSV template.',
+        errData.code || 'TEMPLATE_FAILED'
+      );
+    }
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename="?([^"]+)"?/i);
+    return {
+      blob: await response.blob(),
+      filename: match
+        ? match[1]
+        : mode === 'update'
+          ? 'skoolsys_students_update_template.csv'
+          : 'skoolsys_students_import_template.csv'
+    };
+  },
+  exportStudentsCsv: async (filters: {
+    q?: string;
+    grade?: number;
+    classId?: number;
+    status?: string;
+    scope?: 'full' | 'basic_roster';
+    format?: 'registry' | 'import_template';
+  }): Promise<{ blob: Blob; filename: string }> => {
+    const params = new URLSearchParams();
+    if (filters.q) params.set('q', filters.q);
+    if (filters.grade) params.set('grade', String(filters.grade));
+    if (filters.classId) params.set('classId', String(filters.classId));
+    if (filters.status) params.set('status', filters.status);
+    if (filters.scope) params.set('scope', filters.scope);
+    if (filters.format) params.set('format', filters.format);
+
+    const token = getAuthToken();
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+
+    const response = await fetch(`/api/students/export?${params.toString()}`, { headers });
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      throw new HttpError(
+        response.status,
+        errData.error || 'Failed to export students CSV.',
+        errData.code || 'EXPORT_FAILED'
+      );
+    }
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename="?([^"]+)"?/i);
+    return {
+      blob: await response.blob(),
+      filename: match ? match[1] : `skoolsys-students-${new Date().toISOString().split('T')[0]}.csv`
+    };
+  },
+  importCsv: (
+    rowsOrPayload:
+      | any[]
+      | {
+          rows?: any[];
+          csvText?: string;
+          execute: boolean;
+          importMode?: 'create' | 'update';
+          errorPolicy?: 'reject_all' | 'valid_only';
+          confirmPotentialDuplicates?: boolean;
+          confirmEnrollmentChanges?: boolean;
+          idempotencyKey?: string;
+        },
+    execute: boolean = false
+  ) =>
     apiFetch('/api/students/import-csv', {
       method: 'POST',
-      body: JSON.stringify({ rows, execute })
+      body: JSON.stringify(
+        Array.isArray(rowsOrPayload)
+          ? { rows: rowsOrPayload, execute }
+          : rowsOrPayload
+      )
     }),
 
   // Attendance
@@ -573,9 +661,92 @@ export const api = {
     apiFetch(`/api/admin/staff/${id}`, { method: 'DELETE' }),
   getTeacherTemplateUrl: () => '/api/admin/staff/template',
   getStaffTemplateUrl: () => '/api/admin/staff/template',
-  importTeachersCsv: (payload: { csvData: string; mode?: 'preview' | 'commit' }) =>
+  getStaffExportCapabilities: (isAdminScope: boolean = true) =>
+    apiFetch(isAdminScope ? '/api/admin/staff/export-capabilities' : '/api/academic/staff/export-capabilities'),
+  getStaffImportBatches: (limit: number = 25) =>
+    apiFetch(`/api/admin/staff/import-batches?limit=${limit}`),
+  downloadStaffImportTemplate: async (
+    mode: 'create' | 'update' = 'create'
+  ): Promise<{ blob: Blob; filename: string }> => {
+    const token = getAuthToken();
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const response = await fetch(`/api/admin/staff/template?mode=${mode}`, { headers });
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      throw new HttpError(
+        response.status,
+        errData.error || 'Failed to download staff CSV template.',
+        errData.code || 'TEMPLATE_FAILED'
+      );
+    }
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename="?([^"]+)"?/i);
+    return {
+      blob: await response.blob(),
+      filename: match ? match[1] : mode === 'update' ? 'kcc_staff_update_template.csv' : 'kcc_staff_template.csv'
+    };
+  },
+  exportStaffCsv: async (
+    filters: {
+      search?: string;
+      role?: string;
+      status?: string;
+      sectionId?: string | number;
+      scope?: 'full' | 'basic_roster';
+      format?: 'registry' | 'import_template';
+    },
+    isAdminScope: boolean = true
+  ): Promise<{ blob: Blob; filename: string }> => {
+    const params = new URLSearchParams();
+    if (filters.search) params.set('search', filters.search);
+    if (filters.role && filters.role !== 'all') params.set('role', filters.role);
+    if (filters.status && filters.status !== 'all') params.set('status', filters.status);
+    if (filters.sectionId !== undefined && filters.sectionId !== '' && filters.sectionId !== 'all') {
+      params.set('sectionId', String(filters.sectionId));
+    }
+    if (filters.scope) params.set('scope', filters.scope);
+    if (filters.format) params.set('format', filters.format);
+
+    const token = getAuthToken();
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const base = isAdminScope ? '/api/admin/staff/export' : '/api/academic/staff/export';
+    const response = await fetch(`${base}?${params.toString()}`, { headers });
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      throw new HttpError(
+        response.status,
+        errData.error || 'Failed to export staff CSV.',
+        errData.code || 'EXPORT_FAILED'
+      );
+    }
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename="?([^"]+)"?/i);
+    return {
+      blob: await response.blob(),
+      filename: match ? match[1] : `skoolsys-staff-${new Date().toISOString().split('T')[0]}.csv`
+    };
+  },
+  importTeachersCsv: (payload: {
+    csvData: string;
+    mode?: 'preview' | 'commit';
+    execute?: boolean;
+    importMode?: 'create' | 'update';
+    errorPolicy?: 'reject_all' | 'valid_only';
+    confirmGovernanceChanges?: boolean;
+    idempotencyKey?: string;
+  }) =>
     apiFetch('/api/admin/staff/import', { method: 'POST', body: JSON.stringify(payload) }),
-  importStaffCsv: (payload: { csvData: string; mode?: 'preview' | 'commit' }) =>
+  importStaffCsv: (payload: {
+    csvData: string;
+    mode?: 'preview' | 'commit';
+    execute?: boolean;
+    importMode?: 'create' | 'update';
+    errorPolicy?: 'reject_all' | 'valid_only';
+    confirmGovernanceChanges?: boolean;
+    idempotencyKey?: string;
+  }) =>
     apiFetch('/api/admin/staff/import', { method: 'POST', body: JSON.stringify(payload) }),
 
   // Dashboard Scoped Summary
@@ -670,5 +841,72 @@ export const api = {
     apiFetch('/api/admin/settings/academic-period', {
       method: 'PUT',
       body: JSON.stringify(payload)
-    })
+    }),
+
+  // Managed Daily & Master Backups (Admin / Super Admin only)
+  getManagedBackupStatus: () => apiFetch('/api/admin/backups/status'),
+  getManagedBackupHistory: (params: { kind?: string; status?: string; limit?: number } = {}) => {
+    const query = new URLSearchParams();
+    if (params.kind && params.kind !== 'all') query.set('kind', params.kind);
+    if (params.status && params.status !== 'all') query.set('status', params.status);
+    if (params.limit) query.set('limit', String(params.limit));
+    const qs = query.toString() ? `?${query.toString()}` : '';
+    return apiFetch(`/api/admin/backups/history${qs}`);
+  },
+  getManagedBackupPolicy: () => apiFetch('/api/admin/backups/policy'),
+  updateManagedBackupPolicy: (payload: {
+    auto_backup_enabled?: boolean | number;
+    auto_catchup_enabled?: boolean | number;
+    use_school_end_time?: boolean | number;
+    fallback_trigger_time?: string;
+    compression_enabled?: boolean | number;
+    retention_daily_count?: number;
+    retention_master_count?: number;
+    max_storage_mb?: number;
+  }) =>
+    apiFetch('/api/admin/backups/policy', {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    }),
+  runManagedBackup: (mode: 'daily' | 'master' | 'daily_and_master' = 'daily') =>
+    apiFetch('/api/admin/backups/run', {
+      method: 'POST',
+      body: JSON.stringify({ mode })
+    }),
+  promoteBackupToMaster: (id: number) =>
+    apiFetch(`/api/admin/backups/${id}/promote-master`, {
+      method: 'POST'
+    }),
+  pruneManagedBackups: () =>
+    apiFetch('/api/admin/backups/prune', {
+      method: 'POST'
+    }),
+  acknowledgeBackupReminder: () =>
+    apiFetch('/api/admin/backups/acknowledge-reminder', {
+      method: 'POST'
+    }),
+  deleteManagedBackupFile: (id: number) =>
+    apiFetch(`/api/admin/backups/${id}`, {
+      method: 'DELETE'
+    }),
+  downloadManagedBackup: async (id: number, fallbackFileName?: string): Promise<{ blob: Blob; filename: string }> => {
+    const token = getAuthToken();
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const response = await fetch(`/api/admin/backups/${id}/download`, { headers });
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      throw new HttpError(
+        response.status,
+        errData.error || 'Failed to download backup snapshot.',
+        errData.code || 'BACKUP_DOWNLOAD_FAILED'
+      );
+    }
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename="?([^"]+)"?/i);
+    return {
+      blob: await response.blob(),
+      filename: match ? match[1] : (fallbackFileName || `skoolsys-backup-${id}.db.gz`)
+    };
+  }
 };

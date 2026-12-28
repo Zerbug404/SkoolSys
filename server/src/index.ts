@@ -4,6 +4,7 @@ dotenv.config();
 import { createApp } from './app.js';
 import { getJwtSecret } from './middleware/auth.js';
 import { validateGoogleAuthConfig } from './config/authConfig.js';
+import { startBackupScheduler } from './services/backupManagerService.js';
 
 // Strict Startup Verification: Fail fast if security configuration is missing or weak
 try {
@@ -23,4 +24,5 @@ const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
   console.log(`🚀 SkoolSys API Server running on http://localhost:${PORT}`);
   console.log(`📡 Ready for local school network & PWA clients`);
+  startBackupScheduler();
 });

@@ -18,8 +18,34 @@ import {
   syncStaffAccessTx,
   ensureStaffProfileTx
 } from '../services/staffService.js';
+import {
+  StaffBulkError,
+  buildStaffExportCsv,
+  commitStaffImport,
+  evaluateStaffImport,
+  getStaffExportCapability,
+  getStaffImportTemplateCsv,
+  listStaffImportBatches
+} from '../services/staffBulkService.js';
 
 import { parseCsvRows, sanitizeFormulaInjection } from '../utils/csv.js';
+import { getColomboCivilDate, isValidCivilDate } from '../utils/dateUtils.js';
+import {
+  BackupManagerError,
+  acknowledgeTodayBackupReminder,
+  createManagedBackup,
+  deleteManagedBackupFile,
+  enforceBackupRetentionPolicy,
+  evaluateBackupScheduleAndCatchup,
+  getBackupStatusSnapshot,
+  getCoveredDatesSet,
+  getDownloadableBackupFile,
+  getOrInitBackupPolicy,
+  listBackupHistory,
+  promoteBackupToMaster,
+  resolveBackupScheduleForDate,
+  updateBackupPolicy
+} from '../services/backupManagerService.js';
 
 export { sanitizeFormulaInjection };
 
@@ -1247,227 +1273,146 @@ router.get(['/teachers', '/staff'], (req, res) => {
 });
 
 // Staff CSV Template Download
-router.get(['/teachers/template', '/staff/template'], (_req, res) => {
-  const csvContent = [
-    'full_name,staff_id,email,phone_number,role,description',
-    '"M. I. Mohamed Rifas","STF-101","rifas@kcc.lk","+94 77 111 2233","teacher","Senior Mathematics & Class Teacher"',
-    '"A. L. Fathima Rizna","STF-102","rizna@kcc.lk","+94 77 222 3344","section_head","Secondary Section 1 Head"',
-    '"S. H. Ahmad Farhan","STF-103","","+94 77 333 4455","teacher","Science Class Teacher"'
-  ].join('\r\n');
-
+router.get(['/teachers/template', '/staff/template'], (req, res) => {
+  const mode = req.query.mode === 'update' ? 'update' : 'create';
+  const csvContent = getStaffImportTemplateCsv(mode);
+  const filename = mode === 'update' ? 'kcc_staff_update_template.csv' : 'kcc_staff_template.csv';
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', 'attachment; filename="kcc_staff_template.csv"');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.status(200).send(csvContent);
 });
 
-// Bulk Import Staff CSV (creates staff + staff_profiles ONLY — NEVER creates login accounts or passwords)
-router.post(['/teachers/import', '/staff/import'], (req, res) => {
-  const { csvData, mode = 'preview' } = req.body;
+// Staff Import Batch History
+router.get(['/teachers/import-batches', '/staff/import-batches'], (req, res) => {
+  const limit = req.query.limit ? Number(req.query.limit) : 25;
+  const batches = listStaffImportBatches(limit);
+  res.json({ batches });
+});
 
-  if (!csvData || typeof csvData !== 'string') {
-    res.status(400).json({ error: 'Valid csvData text is required.' });
-    return;
-  }
+// Staff Export Capabilities
+router.get(['/teachers/export-capabilities', '/staff/export-capabilities'], (req, res) => {
+  const cap = getStaffExportCapability(req.user!);
+  res.json({
+    canExportFull: cap.canExportFull,
+    canExportBasicRoster: cap.canExportBasicRoster,
+    roleSummary: cap.roleSummary
+  });
+});
 
-  const rows = parseCsvRows(csvData);
-  if (rows.length === 0) {
-    res.status(400).json({ error: 'CSV file contains no data rows.' });
-    return;
-  }
-
-  const previewRows: any[] = [];
-  const seenStaffIds = new Set<string>();
-  const seenEmails = new Set<string>();
-
-  let validCount = 0;
-  let duplicateCount = 0;
-  let invalidCount = 0;
-
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
-    const rowNum = i + 1;
-    const fullNameRaw = row.full_name || row.name || '';
-    const emailRaw = row.email || row.contact_email || '';
-    const staffIdRaw = row.staff_id || row.username || row.id || '';
-    const phoneRaw = row.phone_number || row.phone || '';
-    const descriptionRaw = row.description || '';
-    const roleRaw = row.role || 'teacher';
-
-    const fullName = fullNameRaw.trim();
-    const email = emailRaw.trim().toLowerCase();
-    const derivedStaffId = (staffIdRaw.trim() || (email ? email.split('@')[0] : '')).toUpperCase().trim();
-    const phoneNumber = phoneRaw ? phoneRaw.trim() : '';
-    const description = descriptionRaw ? descriptionRaw.trim() : '';
-
-    if (!fullName) {
-      invalidCount++;
-      previewRows.push({
-        rowNumber: rowNum,
-        full_name: fullNameRaw,
-        staff_id: derivedStaffId,
-        email,
-        role: roleRaw,
-        status: 'invalid',
-        error: 'Full name is required'
-      });
-      continue;
-    }
-
-    if (!derivedStaffId) {
-      invalidCount++;
-      previewRows.push({
-        rowNumber: rowNum,
-        full_name: fullName,
-        staff_id: '',
-        email,
-        role: roleRaw,
-        status: 'invalid',
-        error: 'Staff ID is required'
-      });
-      continue;
-    }
-
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      invalidCount++;
-      previewRows.push({
-        rowNumber: rowNum,
-        full_name: fullName,
-        staff_id: derivedStaffId,
-        email: emailRaw,
-        role: roleRaw,
-        status: 'invalid',
-        error: 'Invalid email format'
-      });
-      continue;
-    }
-
-    let role = normalizeLegacyImportRole(roleRaw);
-    if (role === 'admin' && req.user!.role !== 'super_admin') {
-      role = 'teacher';
-    }
-
-    if (seenStaffIds.has(derivedStaffId) || (email && seenEmails.has(email))) {
-      duplicateCount++;
-      previewRows.push({
-        rowNumber: rowNum,
-        full_name: fullName,
-        staff_id: derivedStaffId,
-        email,
-        role,
-        status: 'duplicate',
-        error: 'Duplicate record in CSV file'
-      });
-      continue;
-    }
-
-    const existingDb = db
-      .prepare(
-        `SELECT s.id, s.full_name
-         FROM staff s
-         LEFT JOIN staff_profiles sp ON s.id = sp.user_id
-         WHERE LOWER(COALESCE(sp.staff_id, '')) = ?
-            OR (? != '' AND LOWER(COALESCE(s.contact_email, '')) = ?)`
-      )
-      .get(derivedStaffId.toLowerCase(), email, email) as any;
-
-    if (existingDb) {
-      duplicateCount++;
-      previewRows.push({
-        rowNumber: rowNum,
-        full_name: fullName,
-        staff_id: derivedStaffId,
-        email,
-        role,
-        status: 'duplicate',
-        error: `Already exists in database (${existingDb.full_name})`
-      });
-      continue;
-    }
-
-    seenStaffIds.add(derivedStaffId);
-    if (email) seenEmails.add(email);
-    validCount++;
-
-    previewRows.push({
-      rowNumber: rowNum,
-      full_name: fullName,
-      staff_id: derivedStaffId,
-      email: email || null,
-      phone_number: phoneNumber,
-      description,
-      role,
-      status: 'valid'
-    });
-  }
-
-  if (mode === 'preview') {
-    res.json({
-      totalRows: rows.length,
-      validCount,
-      duplicateCount,
-      invalidCount,
-      preview: previewRows
-    });
-    return;
-  }
-
-  const eligibleRows = previewRows.filter((r) => r.status === 'valid');
-  if (eligibleRows.length === 0) {
-    res.status(400).json({ error: 'No valid, non-duplicate rows found to import.' });
-    return;
-  }
-
+// Staff Bulk CSV Export (RBAC Enforced + Audited)
+router.get(['/teachers/export', '/staff/export'], (req, res) => {
   try {
-    db.exec('BEGIN IMMEDIATE;');
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+    const role = typeof req.query.role === 'string' ? req.query.role : undefined;
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const sectionId =
+      req.query.sectionId !== undefined &&
+      String(req.query.sectionId).trim() !== '' &&
+      String(req.query.sectionId) !== 'all'
+        ? Number(req.query.sectionId)
+        : undefined;
+    const scope = typeof req.query.scope === 'string' ? req.query.scope : undefined;
+    const format = typeof req.query.format === 'string' ? req.query.format : undefined;
 
-    const insertStaffStmt = db.prepare(`
-      INSERT INTO staff (full_name, role, is_active, contact_email, is_quarantined)
-      VALUES (?, ?, 1, ?, 0)
-    `);
+    const result = buildStaffExportCsv({
+      user: req.user!,
+      search,
+      role,
+      status,
+      sectionId,
+      scope,
+      format
+    });
 
-    const importedIds: number[] = [];
-    for (const r of eligibleRows) {
-      const sRes = insertStaffStmt.run(r.full_name, r.role, r.email || null);
-      const newId = Number(sRes.lastInsertRowid);
-      ensureStaffProfileTx(db, {
-        userId: newId,
-        staffId: r.staff_id,
-        phoneNumber: r.phone_number || null,
-        description: r.description || null
-      });
-      importedIds.push(newId);
-    }
-
-    logAuditTx(
-      db,
+    logAudit(
       req.user!.id,
       req.user!.username,
-      'STAFF_BULK_IMPORT',
+      'STAFF_CSV_EXPORT',
       'staff',
       null,
       {
-        importedCount: importedIds.length,
-        skippedDuplicates: duplicateCount,
-        invalidRows: invalidCount,
-        totalRows: rows.length,
-        accountsCreated: 0
+        exportScope: result.exportScope,
+        exportFormat: result.exportFormat,
+        exportedCount: result.exportedCount,
+        filters: { search: search || null, role: role || null, status: status || null, sectionId: sectionId ?? null }
       },
-      req.ip,
-      { actingAccountId: req.authAccount!.accountId, actingStaffId: req.user!.id }
+      req.ip || '127.0.0.1',
+      { actingAccountId: req.authAccount?.accountId ?? null, actingStaffId: req.user!.id }
     );
 
-    db.exec('COMMIT;');
-
-    res.json({
-      success: true,
-      importedCount: importedIds.length,
-      importedIds,
-      duplicateCount,
-      invalidCount,
-      message: `Imported ${importedIds.length} staff member(s) into the school roster without login accounts.`
-    });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+    res.status(200).send(result.csv);
   } catch (err: any) {
-    try { db.exec('ROLLBACK;'); } catch {}
+    if (err instanceof StaffBulkError) {
+      res.status(err.status).json({ error: err.message, code: err.code });
+      return;
+    }
+    res.status(500).json({ error: err.message || 'Failed to export staff CSV.' });
+  }
+});
+
+// Bulk Import Staff CSV (creates/updates credential-free staff + staff_profiles ONLY)
+router.post(['/teachers/import', '/staff/import'], (req, res) => {
+  const {
+    csvData,
+    mode = 'preview',
+    execute,
+    importMode,
+    errorPolicy,
+    confirmGovernanceChanges,
+    idempotencyKey
+  } = req.body || {};
+
+  const isLegacyCaller =
+    importMode === undefined &&
+    errorPolicy === undefined &&
+    confirmGovernanceChanges === undefined &&
+    idempotencyKey === undefined &&
+    execute === undefined;
+
+  const shouldExecute = execute !== undefined ? Boolean(execute) : mode === 'commit';
+  const resolvedMode = importMode === 'update' ? 'update' : 'create';
+  const resolvedPolicy =
+    errorPolicy === 'valid_only' || errorPolicy === 'reject_all'
+      ? errorPolicy
+      : isLegacyCaller
+        ? 'valid_only'
+        : 'reject_all';
+
+  try {
+    if (!shouldExecute) {
+      const evaluation = evaluateStaffImport({
+        csvData,
+        actor: req.user!,
+        importMode: resolvedMode,
+        errorPolicy: resolvedPolicy
+      });
+      res.json(evaluation);
+      return;
+    }
+
+    const committed = commitStaffImport({
+      csvData,
+      actor: req.user!,
+      accountId: req.authAccount!.accountId,
+      ipAddress: req.ip || '127.0.0.1',
+      importMode: resolvedMode,
+      errorPolicy: resolvedPolicy,
+      confirmGovernanceChanges: Boolean(confirmGovernanceChanges),
+      idempotencyKey: typeof idempotencyKey === 'string' ? idempotencyKey : undefined,
+      isLegacyCaller
+    });
+    res.json(committed);
+  } catch (err: any) {
+    if (err instanceof StaffBulkError) {
+      res.status(err.status).json({
+        error: err.message,
+        code: err.code,
+        ...(err.details || {})
+      });
+      return;
+    }
     res.status(500).json({ error: err.message || 'Failed to complete staff import transaction.' });
   }
 });
@@ -2270,6 +2215,254 @@ router.post('/reset-seed', (req, res) => {
     status: 'disabled',
     safety_notice: 'Destructive database wipe is blocked to protect school data.'
   });
+});
+
+// ============================================================================
+// Managed Daily & Master Backups, Missed-Day Catch-Up & Retention (Admin / Super Admin Only)
+// ============================================================================
+
+router.get('/backups/status', (req, res) => {
+  try {
+    const isTestEnv = process.env.NODE_ENV === 'test' || Boolean(process.env.NODE_TEST_CONTEXT);
+    const overrideDate =
+      isTestEnv && typeof req.query.testDate === 'string' && isValidCivilDate(req.query.testDate)
+        ? req.query.testDate
+        : undefined;
+    const overrideTime =
+      isTestEnv && typeof req.query.testTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(req.query.testTime)
+        ? req.query.testTime
+        : undefined;
+
+    const status = evaluateBackupScheduleAndCatchup({
+      overrideDate,
+      overrideTime,
+      actor: { id: req.user!.id, username: req.user!.username }
+    });
+    res.json(status);
+  } catch (err: any) {
+    if (err instanceof BackupManagerError) {
+      res.status(err.status).json({ error: err.message, code: err.code });
+      return;
+    }
+    res.status(500).json({ error: err.message || 'Failed to retrieve backup status.' });
+  }
+});
+
+router.get('/backups/history', (req, res) => {
+  try {
+    const kind = typeof req.query.kind === 'string' ? req.query.kind : undefined;
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const limit = req.query.limit ? Number(req.query.limit) : 50;
+    const history = listBackupHistory({ kind, status, limit });
+    res.json({ history });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Failed to load backup history.' });
+  }
+});
+
+router.get('/backups/policy', (_req, res) => {
+  try {
+    const policy = getOrInitBackupPolicy();
+    res.json({ policy });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Failed to load backup policy.' });
+  }
+});
+
+router.put('/backups/policy', (req, res) => {
+  try {
+    const policy = updateBackupPolicy(
+      req.body || {},
+      { id: req.user!.id, username: req.user!.username },
+      req.ip || '127.0.0.1'
+    );
+    const pruneResult = enforceBackupRetentionPolicy({
+      actor: { id: req.user!.id, username: req.user!.username },
+      ipAddress: req.ip || '127.0.0.1'
+    });
+    const status = getBackupStatusSnapshot();
+    res.json({ policy, pruneResult, status });
+  } catch (err: any) {
+    if (err instanceof BackupManagerError) {
+      res.status(err.status).json({ error: err.message, code: err.code });
+      return;
+    }
+    res.status(400).json({ error: err.message || 'Failed to update backup policy.' });
+  }
+});
+
+router.post('/backups/run', (req, res) => {
+  try {
+    const mode = req.body?.mode === 'master' || req.body?.mode === 'daily_and_master' ? req.body.mode : 'daily';
+    const isTestEnv = process.env.NODE_ENV === 'test' || Boolean(process.env.NODE_TEST_CONTEXT);
+    const targetDate =
+      isTestEnv && typeof req.body?.testDate === 'string' && isValidCivilDate(req.body.testDate)
+        ? req.body.testDate
+        : getColomboCivilDate();
+
+    const policy = getOrInitBackupPolicy(db, targetDate);
+    const covered = getCoveredDatesSet(db);
+
+    // Include any uncovered missed prior school days when running a daily backup
+    const missedToCover: string[] = [];
+    if (policy.tracking_start_date && policy.tracking_start_date < targetDate) {
+      const [sy, sm, sd] = policy.tracking_start_date.split('-').map(Number);
+      const [ty, tm, td] = targetDate.split('-').map(Number);
+      const startMs = Date.UTC(sy, sm - 1, sd);
+      const endMs = Date.UTC(ty, tm - 1, td);
+      const daySpan = Math.min(30, Math.floor((endMs - startMs) / 86400000));
+      for (let i = daySpan; i >= 1; i--) {
+        const dStr = new Date(endMs - i * 86400000).toISOString().slice(0, 10);
+        if (!covered.has(dStr) && resolveBackupScheduleForDate(dStr, policy, db).isSchoolDay) {
+          missedToCover.push(dStr);
+        }
+      }
+    }
+
+    const actor = { id: req.user!.id, username: req.user!.username };
+    const ip = req.ip || '127.0.0.1';
+
+    let dailyBackup = null;
+    let masterBackup = null;
+
+    if (mode === 'daily' || mode === 'daily_and_master') {
+      dailyBackup = createManagedBackup({
+        kind: 'daily',
+        triggerSource: 'manual_daily',
+        targetDate,
+        coveredDates: [...missedToCover, targetDate],
+        actor,
+        ipAddress: ip
+      });
+    }
+
+    if (mode === 'master') {
+      masterBackup = createManagedBackup({
+        kind: 'master',
+        triggerSource: 'manual_master',
+        targetDate,
+        coveredDates: [targetDate],
+        actor,
+        ipAddress: ip
+      });
+    } else if (mode === 'daily_and_master' && dailyBackup) {
+      masterBackup = promoteBackupToMaster(dailyBackup.id, actor, ip);
+    }
+
+    const status = getBackupStatusSnapshot({ overrideDate: targetDate });
+    res.status(201).json({
+      success: true,
+      mode,
+      dailyBackup,
+      masterBackup,
+      status
+    });
+  } catch (err: any) {
+    if (err instanceof BackupManagerError) {
+      res.status(err.status).json({ error: err.message, code: err.code });
+      return;
+    }
+    res.status(500).json({ error: err.message || 'Failed to create backup.' });
+  }
+});
+
+router.post('/backups/:id/promote-master', (req, res) => {
+  try {
+    const backupId = Number(req.params.id);
+    if (!Number.isInteger(backupId) || backupId <= 0) {
+      res.status(400).json({ error: 'Valid backup ID is required.' });
+      return;
+    }
+    const masterBackup = promoteBackupToMaster(
+      backupId,
+      { id: req.user!.id, username: req.user!.username },
+      req.ip || '127.0.0.1'
+    );
+    const status = getBackupStatusSnapshot();
+    res.status(201).json({ success: true, masterBackup, status });
+  } catch (err: any) {
+    if (err instanceof BackupManagerError) {
+      res.status(err.status).json({ error: err.message, code: err.code });
+      return;
+    }
+    res.status(500).json({ error: err.message || 'Failed to promote backup to Master.' });
+  }
+});
+
+router.post('/backups/prune', (req, res) => {
+  try {
+    const pruneResult = enforceBackupRetentionPolicy({
+      actor: { id: req.user!.id, username: req.user!.username },
+      ipAddress: req.ip || '127.0.0.1'
+    });
+    const status = getBackupStatusSnapshot();
+    res.json({ success: true, ...pruneResult, status });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Failed to prune backups.' });
+  }
+});
+
+router.post('/backups/acknowledge-reminder', (req, res) => {
+  try {
+    const ack = acknowledgeTodayBackupReminder({ id: req.user!.id, username: req.user!.username });
+    res.json({ success: true, ...ack });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Failed to acknowledge reminder.' });
+  }
+});
+
+router.get('/backups/:id/download', (req, res) => {
+  try {
+    const backupId = Number(req.params.id);
+    if (!Number.isInteger(backupId) || backupId <= 0) {
+      res.status(400).json({ error: 'Valid backup ID is required.' });
+      return;
+    }
+    const { filePath, fileName, contentType, record } = getDownloadableBackupFile(backupId);
+
+    logAudit(
+      req.user!.id,
+      req.user!.username,
+      'BACKUP_FILE_DOWNLOAD',
+      'backup_history',
+      backupId,
+      { fileName, kind: record.backup_kind, sha256: record.sha256 },
+      req.ip || '127.0.0.1'
+    );
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.sendFile(filePath);
+  } catch (err: any) {
+    if (err instanceof BackupManagerError) {
+      res.status(err.status).json({ error: err.message, code: err.code });
+      return;
+    }
+    res.status(500).json({ error: err.message || 'Failed to download backup file.' });
+  }
+});
+
+router.delete('/backups/:id', (req, res) => {
+  try {
+    const backupId = Number(req.params.id);
+    if (!Number.isInteger(backupId) || backupId <= 0) {
+      res.status(400).json({ error: 'Valid backup ID is required.' });
+      return;
+    }
+    const deleted = deleteManagedBackupFile(
+      backupId,
+      { id: req.user!.id, username: req.user!.username },
+      req.ip || '127.0.0.1'
+    );
+    const status = getBackupStatusSnapshot();
+    res.json({ success: true, ...deleted, status });
+  } catch (err: any) {
+    if (err instanceof BackupManagerError) {
+      res.status(err.status).json({ error: err.message, code: err.code });
+      return;
+    }
+    res.status(500).json({ error: err.message || 'Failed to delete backup file.' });
+  }
 });
 
 export default router;

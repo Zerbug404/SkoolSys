@@ -4,6 +4,17 @@ import { requireAuth, requireRole, getUserAssignments, isAdminRole, canAccessStu
 import { logAudit, logAuditTx } from '../utils/audit.js';
 import { getColomboCivilDate, isValidCivilDate } from '../utils/dateUtils.js';
 import { recalculateClassRollNumbers, recalculateAllClasses } from '../services/rollNumberService.js';
+import { getActiveStaffAuthorizations, doesBandCoverGrade } from '../services/academicAuthorizationService.js';
+import {
+  StudentBulkError,
+  buildStudentsExportCsv,
+  commitStudentImport,
+  evaluateStudentImport,
+  getStudentExportCapability,
+  getStudentImportTemplateCsv,
+  getStudentRegistryIntegrityCheck,
+  listStudentImportBatches
+} from '../services/studentBulkService.js';
 
 const router = Router();
 
@@ -25,31 +36,53 @@ function validPhone(value: string) {
 
 // List Students with Search and Filters
 router.get('/', requireAuth, (req, res) => {
-  const { q, grade, classId, status } = req.query;
+  const { q, grade, classId, status, unassigned, missingData } = req.query;
   const user = req.user!;
+  const currentYear = currentAcademicYear();
 
   let sql = `
-    SELECT s.*, c.id as class_id, c.name as class_name, c.grade, e.roll_number
+    SELECT s.*, c.id as class_id, c.name as class_name, c.grade, e.roll_number,
+           ay.name as academic_year
     FROM students s
     LEFT JOIN enrollments e ON s.id = e.student_id AND e.status = 'enrolled' AND e.academic_year_id = ?
     LEFT JOIN classes c ON e.class_id = c.id AND e.academic_year_id = c.academic_year_id
+    LEFT JOIN academic_years ay ON e.academic_year_id = ay.id
     WHERE 1=1
   `;
-  const params: any[] = [currentAcademicYear()?.id ?? null];
+  const params: any[] = [currentYear?.id ?? null];
 
-  // Role Scoping: Non-admins only see students in their assigned classes
+  // Role Scoping: Non-admins only see students in their assigned classes / authorized bands
   if (!isAdminRole(user.role)) {
     const assignments = getUserAssignments(user.id);
-    if (assignments.assignedClassIds.length > 0) {
-      const placeholders = assignments.assignedClassIds.map(() => '?').join(',');
+    const accessibleClassIds = new Set<number>(assignments.assignedClassIds.map(Number));
+
+    if (currentYear) {
+      const activeAuths = getActiveStaffAuthorizations(user.id, currentYear.id).filter((a) =>
+        ['principal', 'vice_principal_academic', 'section_head'].includes(a.auth_role)
+      );
+      if (activeAuths.length > 0) {
+        const yearClasses = db
+          .prepare('SELECT id, grade FROM classes WHERE academic_year_id = ?')
+          .all(currentYear.id) as Array<{ id: number; grade: number }>;
+        for (const cls of yearClasses) {
+          if (activeAuths.some((a) => doesBandCoverGrade(a.grade_band, cls.grade))) {
+            accessibleClassIds.add(Number(cls.id));
+          }
+        }
+      }
+    }
+
+    const classIdList = Array.from(accessibleClassIds);
+    if (classIdList.length > 0) {
+      const placeholders = classIdList.map(() => '?').join(',');
       sql += ` AND c.id IN (${placeholders})`;
-      params.push(...assignments.assignedClassIds);
+      params.push(...classIdList);
     } else {
       sql += ` AND 1=0`; // No assigned classes
     }
 
     // If teacher explicitly requested a classId, verify authorization
-    if (classId && !assignments.assignedClassIds.includes(Number(classId))) {
+    if (classId && !accessibleClassIds.has(Number(classId))) {
       res.status(403).json({ error: 'Access denied. You are not assigned to this class.' });
       return;
     }
@@ -77,10 +110,129 @@ router.get('/', requireAuth, (req, res) => {
     params.push(status);
   }
 
+  if (unassigned === '1' || unassigned === 'true') {
+    sql += ` AND s.status = 'Active' AND e.id IS NULL`;
+  }
+
+  if (missingData === '1' || missingData === 'true') {
+    sql += ` AND s.status = 'Active' AND (
+      TRIM(COALESCE(s.name_with_initials, '')) = '' OR
+      TRIM(COALESCE(s.address, '')) = '' OR
+      TRIM(COALESCE(s.guardian_phone, '')) = '' OR
+      (e.id IS NOT NULL AND e.roll_number IS NULL)
+    )`;
+  }
+
   sql += ` ORDER BY c.grade ASC, c.name ASC, e.roll_number ASC, s.admission_no ASC`;
 
   const students = db.prepare(sql).all(...params);
   res.json({ students, count: students.length });
+});
+
+// Export Capability Check for Current User
+router.get('/export-capabilities', requireAuth, (req, res) => {
+  const currentYear = currentAcademicYear();
+  const cap = getStudentExportCapability(req.user!, currentYear?.id);
+  res.json({
+    canExportFull: cap.canExportFull,
+    canExportBasicRoster: cap.canExportBasicRoster,
+    roleSummary: cap.roleSummary
+  });
+});
+
+// Registry Integrity Check (Admin / Principal / Section Head)
+router.get('/integrity-check', requireAuth, (req, res) => {
+  try {
+    const report = getStudentRegistryIntegrityCheck(req.user!);
+    res.json(report);
+  } catch (err: any) {
+    if (err instanceof StudentBulkError) {
+      res.status(err.status).json({ error: err.message, code: err.code });
+      return;
+    }
+    res.status(500).json({ error: err.message || 'Failed to run student registry integrity check.' });
+  }
+});
+
+// Download CSV Import Template (Admin / Super Admin only)
+router.get('/import-template', requireAuth, requireRole(['admin', 'super_admin']), (req, res) => {
+  const mode = req.query.mode === 'update' ? 'update' : 'create';
+  const csv = getStudentImportTemplateCsv(mode);
+  const filename =
+    mode === 'update'
+      ? 'skoolsys_students_update_template.csv'
+      : 'skoolsys_students_import_template.csv';
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.status(200).send(csv);
+});
+
+// Import Batch History (Admin / Super Admin only)
+router.get('/import-batches', requireAuth, requireRole(['admin', 'super_admin']), (req, res) => {
+  const limit = req.query.limit ? Number(req.query.limit) : 25;
+  const batches = listStudentImportBatches(limit);
+  res.json({ batches });
+});
+
+// Bulk CSV Export (RBAC Enforced + Audited)
+router.get('/export', requireAuth, (req, res) => {
+  try {
+    const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+    const grade =
+      req.query.grade !== undefined && String(req.query.grade).trim() !== ''
+        ? Number(req.query.grade)
+        : undefined;
+    const classId =
+      req.query.classId !== undefined && String(req.query.classId).trim() !== ''
+        ? Number(req.query.classId)
+        : undefined;
+    const status =
+      typeof req.query.status === 'string' && req.query.status.trim() !== ''
+        ? req.query.status.trim()
+        : undefined;
+    const scope = typeof req.query.scope === 'string' ? req.query.scope : undefined;
+    const format = typeof req.query.format === 'string' ? req.query.format : undefined;
+
+    if (grade !== undefined && (!Number.isInteger(grade) || grade < 6 || grade > 13)) {
+      res.status(400).json({ error: 'Invalid grade filter (expected 6–13).', code: 'INVALID_GRADE_FILTER' });
+      return;
+    }
+
+    const result = buildStudentsExportCsv({
+      user: req.user!,
+      q,
+      grade,
+      classId,
+      status,
+      scope,
+      format
+    });
+
+    logAudit(
+      req.user!.id,
+      req.user!.username,
+      'STUDENT_CSV_EXPORT',
+      'students',
+      null,
+      {
+        exportScope: result.exportScope,
+        exportFormat: result.exportFormat,
+        exportedCount: result.exportedCount,
+        filters: { q: q || null, grade: grade ?? null, classId: classId ?? null, status: status ?? null }
+      },
+      req.ip
+    );
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+    res.status(200).send(result.csv);
+  } catch (err: any) {
+    if (err instanceof StudentBulkError) {
+      res.status(err.status).json({ error: err.message, code: err.code });
+      return;
+    }
+    res.status(500).json({ error: err.message || 'Failed to export students CSV.' });
+  }
 });
 
 // Get Single Student Detail
@@ -194,20 +346,16 @@ router.post('/', requireAuth, requireRole(['admin', 'super_admin']), (req, res) 
     return;
   }
 
-  // 4. Check Unique Index Number
-  const existing = db.prepare('SELECT id FROM students WHERE admission_no = ?').get(trimmedIndex);
+  // 4. Check Unique Index Number (and Name + Index No duplicate blocking; DOB duplication is allowed)
+  const existing = db.prepare('SELECT id, full_name FROM students WHERE admission_no = ?').get(trimmedIndex) as
+    | { id: number; full_name: string }
+    | undefined;
   if (existing) {
-    res.status(400).json({ error: `Index Number ${trimmedIndex} is already assigned to another student.` });
-    return;
-  }
-
-  // 5. Duplicate Detection (Name + DOB)
-  const nameDobMatch = db
-    .prepare('SELECT id, admission_no FROM students WHERE LOWER(full_name) = LOWER(?) AND dob = ?')
-    .get(full_name.trim(), dob) as any;
-  if (nameDobMatch) {
-    res.status(409).json({
-      error: `Potential duplicate student: A student with name "${full_name}" and DOB "${dob}" already exists with Index No: ${nameDobMatch.admission_no}.`
+    const sameName = existing.full_name.trim().toLowerCase() === full_name.trim().toLowerCase();
+    res.status(400).json({
+      error: sameName
+        ? `Duplicate student: "${existing.full_name}" with Index Number ${trimmedIndex} already exists.`
+        : `Index Number ${trimmedIndex} is already assigned to ${existing.full_name}.`
     });
     return;
   }
@@ -439,222 +587,70 @@ router.put('/:id', requireAuth, requireRole(['admin', 'super_admin']), (req, res
   res.json({ success: true, message: 'Student record updated successfully.' });
 });
 
-// CSV Import & Validation Endpoint
+// CSV Import & Validation Endpoint (Create & Update modes, reject_all & valid_only policies)
 router.post('/import-csv', requireAuth, requireRole(['admin', 'super_admin']), (req, res) => {
-  const { rows, execute } = req.body;
+  const {
+    rows,
+    csvText,
+    execute,
+    importMode,
+    errorPolicy,
+    confirmPotentialDuplicates,
+    confirmEnrollmentChanges,
+    idempotencyKey
+  } = req.body || {};
 
-  if (!Array.isArray(rows) || rows.length === 0) {
-    res.status(400).json({ error: 'Please provide CSV rows array.' });
-    return;
-  }
+  // Preserve backward compatibility for legacy `{ rows, execute }` callers
+  const isLegacyCaller =
+    importMode === undefined &&
+    csvText === undefined &&
+    errorPolicy === undefined &&
+    idempotencyKey === undefined;
 
-  const currentYear = currentAcademicYear();
-  if (!currentYear) {
-    res.status(409).json({ error: 'Exactly one active academic year is required for import.' });
-    return;
-  }
-  const allClasses = db.prepare('SELECT id, name FROM classes WHERE academic_year_id = ?').all(currentYear.id) as Array<{ id: number; name: string }>;
-  const classMap = new Map<string, number[]>();
-  for (const entry of allClasses) {
-    const key = entry.name.toLowerCase().trim();
-    classMap.set(key, [...(classMap.get(key) || []), entry.id]);
-  }
+  const resolvedMode = importMode === 'update' ? 'update' : 'create';
+  const resolvedPolicy =
+    errorPolicy === 'valid_only' || errorPolicy === 'reject_all'
+      ? errorPolicy
+      : isLegacyCaller
+        ? 'valid_only'
+        : 'reject_all';
 
-  const validationResults: any[] = [];
-  const seenAdmissions = new Set<string>();
-  let validCount = 0;
-  let duplicateCount = 0;
-  let errorCount = 0;
-
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i] || {};
-    const errors: string[] = [];
-
-    const adm = String(
-      row.admission_no || row.index_no || row['Index No'] || row['Index Number'] || row['Admission No'] || ''
-    ).trim();
-    const name = String(row.full_name || row['Full Name'] || '').trim();
-    const initialsName = String(
-      row.name_with_initials || row['Name with Initial'] || row['Name with Initials'] || row.calling_name || ''
-    ).trim();
-    const dob = String(row.dob || row['DOB'] || row['Date of Birth'] || '').trim();
-    const rawGender = String((Object.hasOwn(row, 'gender') ? row.gender : row['Gender']) ?? '').trim().toLowerCase();
-    const gName = String(row.guardian_name || row['Guardian Name'] || '').trim();
-    const gRel = String(row.guardian_relation || row['Guardian Relation'] || 'Father').trim();
-    const gOcc = String(row.guardian_occupation || row['Guardian Occupation'] || row['Occupation'] || '').trim();
-    const phone = String(row.guardian_phone || row.phone_1 || row['Phone Number 1'] || row['Phone 1'] || '').trim();
-    const phone2 = String(row.guardian_phone_2 || row.phone_2 || row['Phone Number 2'] || row['Phone 2'] || '').trim();
-    const email = String(row.guardian_email || row.email || row['Guardian Email'] || row['Email'] || '').trim();
-    const addr = String(row.address || row['Address'] || '').trim();
-    const className = String(row.class_name || row.class || row['Class'] || '').trim();
-
-    // 1. Index validation (strict 5 digits)
-    if (!adm) {
-      errors.push('5-digit Index Number is required.');
-    } else if (!/^\d{5}$/.test(adm)) {
-      errors.push(`Index Number "${adm}" must be exactly 5 digits (e.g. 16087).`);
-    }
-
-    // 2. Full Name & Initials validation
-    if (!name) errors.push('Full name is required.');
-    const finalInitials = initialsName || (name.includes(' ') ? name.split(' ').slice(0, -1).map(p => `${p[0].toUpperCase()}.`).join('') + ' ' + name.split(' ').pop() : name);
-
-    // 3. DOB validation
-    if (!validBirthDate(dob)) errors.push('A valid date of birth in YYYY-MM-DD format is required.');
-
-    // 4. Gender validation
-    if (rawGender !== 'male' && rawGender !== 'female') {
-      errors.push('Gender must be strictly "Male" or "Female".');
-    }
-    const cleanGender = rawGender === 'female' ? 'Female' : 'Male';
-
-    // 5. Guardian validation
-    if (!gName) errors.push('Guardian name is required.');
-    if (!validPhone(phone)) errors.push('A valid Phone Number 1 is required.');
-    if (phone2 && !validPhone(phone2)) errors.push('Phone Number 2 must be a valid telephone number.');
-
-    // 6. Address validation
-    if (!addr) errors.push('Address is required.');
-
-    // Duplicate check in CSV file and database
-    if (adm && /^\d{5}$/.test(adm)) {
-      if (seenAdmissions.has(adm)) {
-        errors.push(`Index No ${adm} appears multiple times in this CSV file.`);
-        duplicateCount++;
-      } else {
-        seenAdmissions.add(adm);
-        const existing = db.prepare('SELECT id, full_name FROM students WHERE admission_no = ?').get(adm) as any;
-        if (existing) {
-          errors.push(`Index No ${adm} already assigned to: ${existing.full_name}`);
-          duplicateCount++;
-        }
-      }
-    }
-
-    let matchedClassId: number | null = null;
-    if (className) {
-      const matches = classMap.get(className.toLowerCase()) || [];
-      if (matches.length === 1) {
-        matchedClassId = matches[0];
-      } else {
-        errors.push(`Class "${className}" must match exactly one class in the active academic year.`);
-      }
-    } else {
-      errors.push('Class assignment is required.');
-    }
-
-    const isValid = errors.length === 0;
-    if (isValid) {
-      validCount++;
-    } else {
-      errorCount++;
-    }
-
-    validationResults.push({
-      index: i + 1,
-      data: {
-        admission_no: adm,
-        full_name: name,
-        name_with_initials: finalInitials,
-        dob,
-        gender: rawGender === 'male' || rawGender === 'female' ? cleanGender : null,
-        address: addr,
-        guardian_name: gName,
-        guardian_relation: gRel,
-        guardian_occupation: gOcc || null,
-        guardian_phone: phone,
-        guardian_phone_2: phone2 || null,
-        guardian_email: email || null,
-        class_id: matchedClassId,
-        class_name: className
-      },
-      errors,
-      isValid
-    });
-  }
-
-  // If execute flag is set, insert valid rows atomically into database
-  if (execute) {
-    if (!validCount) {
-      res.status(400).json({ error: 'No valid student rows to import.', validCount, errorCount, preview: validationResults });
-      return;
-    }
-    const studentInsert = db.prepare(`
-      INSERT INTO students (
-        admission_no, full_name, name_with_initials, calling_name, dob, gender, address,
-        guardian_name, guardian_relation, guardian_occupation, guardian_phone, guardian_phone_2, guardian_email,
-        status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')
-    `);
-
-    const enrollInsert = db.prepare(`
-      INSERT INTO enrollments (student_id, class_id, academic_year_id, status)
-      VALUES (?, ?, ?, 'enrolled')
-    `);
-
-    const affectedClassIds = new Set<number>();
-    let importedCount = 0;
-
-    try {
-      db.exec('BEGIN IMMEDIATE;');
-      for (const item of validationResults) {
-        if (item.isValid) {
-          const resIns = studentInsert.run(
-            item.data.admission_no,
-            item.data.full_name,
-            item.data.name_with_initials,
-            item.data.name_with_initials.split(' ').pop() || item.data.full_name.split(' ')[0],
-            item.data.dob,
-            item.data.gender,
-            item.data.address,
-            item.data.guardian_name,
-            item.data.guardian_relation,
-            item.data.guardian_occupation,
-            item.data.guardian_phone,
-            item.data.guardian_phone_2,
-            item.data.guardian_email
-          );
-          const studentId = Number(resIns.lastInsertRowid);
-          if (item.data.class_id && currentYear) {
-            enrollInsert.run(studentId, item.data.class_id, currentYear.id);
-            affectedClassIds.add(item.data.class_id);
-          }
-          importedCount++;
-        }
-      }
-
-      // Automatically recalculate roll numbers for all classes affected by the import
-      if (currentYear) {
-        for (const classId of affectedClassIds) {
-          recalculateClassRollNumbers(db, classId, currentYear.id);
-        }
-      }
-      logAuditTx(db, req.user!.id, req.user!.username, 'STUDENT_CSV_IMPORT', 'students', null,
-        { importedCount, totalRows: rows.length }, req.ip);
-      db.exec('COMMIT;');
-    } catch (err: any) {
-      try { db.exec('ROLLBACK;'); } catch {}
-      res.status(500).json({ error: err.message || 'CSV import transaction failed.' });
+  try {
+    if (execute) {
+      const committed = commitStudentImport({
+        actor: req.user!,
+        ipAddress: req.ip || '127.0.0.1',
+        rows,
+        csvText,
+        importMode: resolvedMode,
+        errorPolicy: resolvedPolicy,
+        confirmPotentialDuplicates: Boolean(confirmPotentialDuplicates),
+        confirmEnrollmentChanges: Boolean(confirmEnrollmentChanges),
+        idempotencyKey: typeof idempotencyKey === 'string' ? idempotencyKey : undefined,
+        isLegacyCaller
+      });
+      res.json(committed);
       return;
     }
 
-    res.json({
-      success: true,
-      importedCount,
-      totalRows: rows.length,
-      affectedClasses: Array.from(affectedClassIds)
+    const evaluation = evaluateStudentImport({
+      rows,
+      csvText,
+      importMode: resolvedMode,
+      errorPolicy: resolvedPolicy
     });
-    return;
+    res.json(evaluation);
+  } catch (err: any) {
+    if (err instanceof StudentBulkError) {
+      res.status(err.status).json({
+        error: err.message,
+        code: err.code,
+        ...(err.details || {})
+      });
+      return;
+    }
+    res.status(500).json({ error: err.message || 'CSV import failed.' });
   }
-
-  // Otherwise return validation preview
-  res.json({
-    totalRows: rows.length,
-    validCount,
-    duplicateCount,
-    errorCount,
-    preview: validationResults
-  });
 });
 
 // Resequence Roll Numbers for a Class or School-wide

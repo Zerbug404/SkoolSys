@@ -320,29 +320,34 @@
 /* Classroom Cards Grid */
 .mcs-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 0.85rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
 }
 
 @media (min-width: 480px) {
   .mcs-grid {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
 .mcs-class-card {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  padding: 1rem 0.85rem;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.55rem;
+  padding: 0.9rem 0.75rem;
   border-radius: 10px;
   border: 2px solid transparent;
-  min-height: 110px;
+  min-height: 104px;
+  min-width: 0;
+  box-sizing: border-box;
   cursor: pointer;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
   user-select: none;
   touch-action: manipulation;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
 .mcs-class-card:active {
@@ -351,88 +356,88 @@
 
 .mcs-class-card.readonly {
   cursor: not-allowed;
-  opacity: 0.88;
+  opacity: 0.92;
 }
 
 .mcs-class-card.readonly:hover {
   transform: none;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
 .mcs-class-card.readonly:active {
   transform: none;
 }
 
-/* Status Colors & Contrast */
+/* Status Colors & Contrast (Exact match to Legend) */
 .mcs-class-card.teaching {
-  background-color: #f0fdf4;
-  border-color: #22c55e;
+  background-color: #16a34a;
+  border-color: #15803d;
+  color: #ffffff;
 }
 
 .mcs-class-card.not_teaching {
-  background-color: #fef2f2;
-  border-color: #ef4444;
+  background-color: #dc2626;
+  border-color: #b91c1c;
+  color: #ffffff;
 }
 
 .mcs-class-card.other_activity {
-  background-color: #fffbeb;
-  border-color: #f59e0b;
+  background-color: #f59e0b;
+  border-color: #d97706;
+  color: #1c1917;
 }
 
 .mcs-class-card.pending {
   background-color: #ffffff;
   border-color: #cbd5e1;
+  color: #0f172a;
 }
 
 .mcs-class-card.school_ended {
-  background-color: #f1f5f9;
-  border-color: #94a3b8;
-  opacity: 0.95;
+  background-color: #64748b;
+  border-color: #475569;
+  color: #ffffff;
 }
 
 .mcs-card-name {
-  font-size: 1.25rem;
+  font-size: 1.05rem;
   font-weight: 800;
-  color: var(--text-main, #0f172a);
+  color: inherit;
+  line-height: 1.25;
+  text-align: center;
+  overflow-wrap: break-word;
+  word-break: normal;
+  max-width: 100%;
 }
-
-
 
 .mcs-card-badge {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.3rem;
-  padding: 0.25rem 0.5rem;
+  padding: 0.25rem 0.55rem;
   border-radius: 6px;
   font-size: 0.725rem;
   font-weight: 700;
-  margin-top: 0.5rem;
   width: fit-content;
+  max-width: 100%;
 }
 
-.mcs-class-card.teaching .mcs-card-badge {
-  background-color: #15803d;
-  color: #ffffff;
-}
-
-.mcs-class-card.not_teaching .mcs-card-badge {
-  background-color: #b91c1c;
+.mcs-class-card.teaching .mcs-card-badge,
+.mcs-class-card.not_teaching .mcs-card-badge,
+.mcs-class-card.school_ended .mcs-card-badge {
+  background-color: rgba(255, 255, 255, 0.2);
   color: #ffffff;
 }
 
 .mcs-class-card.other_activity .mcs-card-badge {
-  background-color: #b45309;
-  color: #ffffff;
+  background-color: rgba(28, 25, 23, 0.16);
+  color: #1c1917;
 }
 
 .mcs-class-card.pending .mcs-card-badge {
   background-color: #e2e8f0;
   color: #475569;
-}
-
-.mcs-class-card.school_ended .mcs-card-badge {
-  background-color: #64748b;
-  color: #ffffff;
 }
 
 /* Action Sheet Modal */
@@ -748,7 +753,8 @@
 
 [data-theme="dark"] .mcs-class-card.pending {
   background-color: #1e293b;
-  border-color: #334155;
+  border-color: #475569;
+  color: #f8fafc;
 }
 
 [data-theme="dark"] .mcs-class-card.pending .mcs-card-badge {
@@ -757,23 +763,27 @@
 }
 
 [data-theme="dark"] .mcs-class-card.school_ended {
-  background-color: #0f172a;
-  border-color: #334155;
+  background-color: #64748b;
+  border-color: #475569;
+  color: #ffffff;
 }
 
 [data-theme="dark"] .mcs-class-card.teaching {
-  background-color: rgba(22, 163, 74, 0.15);
-  border-color: rgba(34, 197, 94, 0.5);
+  background-color: #16a34a;
+  border-color: #15803d;
+  color: #ffffff;
 }
 
 [data-theme="dark"] .mcs-class-card.not_teaching {
-  background-color: rgba(220, 38, 38, 0.15);
-  border-color: rgba(239, 68, 68, 0.5);
+  background-color: #dc2626;
+  border-color: #b91c1c;
+  color: #ffffff;
 }
 
 [data-theme="dark"] .mcs-class-card.other_activity {
-  background-color: rgba(217, 119, 6, 0.15);
-  border-color: rgba(245, 158, 11, 0.5);
+  background-color: #f59e0b;
+  border-color: #d97706;
+  color: #1c1917;
 }
 
 [data-theme="dark"] .mcs-sheet-content {

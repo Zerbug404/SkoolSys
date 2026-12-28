@@ -93,11 +93,11 @@ describe('PR-004 Reporting & Verification Tests (ATT-031-033, ATT-036-037, ATT-0
   });
 
   it('H06: profile rate and all four status counts share the same assessed days', async () => {
-    const { testClassA, classTeacher, studentA } = fixture;
+    const { testClassA, classTeacher, adminUser, studentA } = fixture;
     const statuses = ['present', 'present', 'present', 'present', 'late', 'late', 'absent', 'excused'] as const;
     statuses.forEach((status, index) => {
       const date = `2026-07-${10 + index}`;
-      processAttendanceSubmission(db, classTeacher, {
+      processAttendanceSubmission(db, adminUser, {
         classId: testClassA.id, date, mode: 'submitted', baseRevision: 0,
         clientMutationId: crypto.randomUUID(), rosterFingerprint: getValidFingerprint(testClassA.id, 1, date),
         notes: null, records: [{ student_id: studentA.id, status, remarks: null }]
@@ -145,7 +145,8 @@ describe('PR-004 Reporting & Verification Tests (ATT-031-033, ATT-036-037, ATT-0
 
   it('H04/H05: official reports exclude drafts and preserve marks after transfer and suspension', async () => {
     const { testClassA, testClassB, studentA, studentB, classTeacher } = fixture;
-    const date = '2026-06-01';
+    const date = getColomboCivilDate();
+    const [yr, mo] = date.split('-').map(Number);
     db.prepare('UPDATE enrollments SET class_id = ? WHERE student_id = ?').run(testClassA.id, studentB.id);
     const server = await startTestServer({ DB_PATH: fixture.dbPath });
     try {
@@ -154,7 +155,7 @@ describe('PR-004 Reporting & Verification Tests (ATT-031-033, ATT-036-037, ATT-0
       const headers = { Authorization: 'Bearer ' + (await login.json()).token };
       const sessionPath = `/api/attendance/session?classId=${testClassA.id}&date=${date}`;
       const dailyPath = `/api/attendance/reports/daily?date=${date}`;
-      const monthlyPath = `/api/attendance/reports/monthly?classId=${testClassA.id}&year=2026&month=6`;
+      const monthlyPath = `/api/attendance/reports/monthly?classId=${testClassA.id}&year=${yr}&month=${mo}`;
       const records = [
         { student_id: studentA.id, status: 'absent', remarks: 'Original absence' },
         { student_id: studentB.id, status: 'late', remarks: 'Original arrival' }
@@ -207,7 +208,7 @@ describe('PR-004 Reporting & Verification Tests (ATT-031-033, ATT-036-037, ATT-0
     const date = '2026-06-01';
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
 
-    processAttendanceSubmission(db, fixture.classTeacher, {
+    processAttendanceSubmission(db, fixture.adminUser, {
       classId: fixture.testClassA.id,
       date,
       mode: 'submitted',
@@ -243,7 +244,7 @@ describe('PR-004 Reporting & Verification Tests (ATT-031-033, ATT-036-037, ATT-0
     const date = '2026-06-02';
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
 
-    processAttendanceSubmission(db, fixture.classTeacher, {
+    processAttendanceSubmission(db, fixture.adminUser, {
       classId: fixture.testClassA.id,
       date,
       mode: 'submitted',
@@ -307,7 +308,7 @@ describe('PR-004 Reporting & Verification Tests (ATT-031-033, ATT-036-037, ATT-0
     const dates = ['2026-06-10', '2026-06-11', '2026-06-12'];
     for (const d of dates) {
       const fp = getValidFingerprint(fixture.testClassA.id, 1, d);
-      processAttendanceSubmission(db, fixture.classTeacher, {
+      processAttendanceSubmission(db, fixture.adminUser, {
         classId: fixture.testClassA.id,
         date: d,
         mode: 'submitted',
@@ -334,7 +335,7 @@ describe('PR-004 Reporting & Verification Tests (ATT-031-033, ATT-036-037, ATT-0
     const date = '2026-06-15';
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
 
-    processAttendanceSubmission(db, fixture.classTeacher, {
+    processAttendanceSubmission(db, fixture.adminUser, {
       classId: fixture.testClassA.id,
       date,
       mode: 'submitted',
@@ -378,7 +379,7 @@ describe('PR-004 Reporting & Verification Tests (ATT-031-033, ATT-036-037, ATT-0
 
   // ATT-062: Audit trail records ATTENDANCE_SUBMIT and ATTENDANCE_UPDATE
   it('ATT-062: audit trail records both initial submission and subsequent revisions', () => {
-    const date = '2026-06-25';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
 
     // Initial Rev 1

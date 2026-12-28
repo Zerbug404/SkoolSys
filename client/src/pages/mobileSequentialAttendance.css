@@ -48,10 +48,10 @@
   flex-direction: column;
   background: #ffffff;
   border: 1px solid #e2e8f0;
-  border-radius: 14px;
-  padding: 12px 14px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-  gap: 10px;
+  border-radius: 12px;
+  padding: 10px 12px;
+  box-shadow: none;
+  gap: 8px;
 }
 
 /* Row 1: Back to Classes & Tools */
@@ -66,11 +66,12 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  background: #f1f5f9;
+  height: 32px;
+  background: #f8fafc;
   border: 1px solid #e2e8f0;
   border-radius: 8px;
-  padding: 6px 10px;
-  font-size: 0.8rem;
+  padding: 0 10px;
+  font-size: 0.78rem;
   font-weight: 600;
   color: #334155;
   cursor: pointer;
@@ -79,7 +80,7 @@
 }
 
 .msa-back-btn:hover {
-  background: #e2e8f0;
+  background: #f1f5f9;
 }
 
 .msa-header-tools {
@@ -91,20 +92,22 @@
 .msa-tool-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  height: 32px;
   background: #f8fafc;
   border: 1px solid #e2e8f0;
   border-radius: 8px;
-  padding: 6px 10px;
-  font-size: 0.76rem;
+  padding: 0 10px;
+  font-size: 0.78rem;
   font-weight: 600;
-  color: #475569;
+  color: #334155;
   cursor: pointer;
   transition: all 0.15s ease;
+  white-space: nowrap;
 }
 
 .msa-tool-btn:hover {
-  background: #e2e8f0;
+  background: #f1f5f9;
   color: #0f172a;
 }
 
@@ -120,14 +123,21 @@
 }
 
 .msa-tool-btn--summary {
-  background: #eff6ff;
-  border-color: #bfdbfe;
-  color: #2563eb;
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
   font-weight: 700;
 }
 
 .msa-tool-btn--summary:hover {
-  background: #dbeafe;
+  background: #1d4ed8;
+  color: #ffffff;
+}
+
+.msa-tool-btn--summary.active {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
 }
 
 .msa-tool-badge {
@@ -144,11 +154,11 @@
 /* Row 2: Identity & Session Status */
 .msa-header-identity-row {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
+  flex-wrap: nowrap;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-top: 4px;
+  padding-top: 2px;
 }
 
 .msa-class-title-block {
@@ -156,7 +166,7 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  max-width: 100%;
+  flex: 1 1 auto;
 }
 
 .msa-tracker-label {
@@ -178,12 +188,14 @@
 }
 
 .msa-class-current-text {
-  font-size: 1.25rem;
-  font-weight: 850;
+  font-size: 1.15rem;
+  font-weight: 800;
   color: #0f172a;
   line-height: 1.2;
   letter-spacing: -0.01em;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .msa-class-chevron {
@@ -212,24 +224,19 @@
 .msa-header-status-block {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   flex-wrap: wrap;
   gap: 6px;
-  min-width: 0;
-  max-width: 100%;
+  flex-shrink: 0;
 }
 
-@media (max-width: 480px) {
-  .msa-header-status-block {
-    flex-basis: 100%;
-  }
-}
-
-/* Row 3: Date Selector */
+/* Row 3: Date Selector & Summary Trigger */
 .msa-header-date-row {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
-  padding-top: 6px;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
   border-top: 1px solid #f1f5f9;
 }
 
@@ -238,19 +245,19 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  padding: 5px 10px;
+  height: 32px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
   cursor: pointer;
   font-size: 0.8rem;
   font-weight: 600;
   color: #1e293b;
-  transition: border-color 0.15s ease;
 }
 
 .msa-date-pill-wrapper:hover {
-  border-color: #cbd5e1;
+  color: #2563eb;
 }
 
 .msa-calendar-icon {
@@ -281,43 +288,35 @@
 .msa-status-badge {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  font-size: 0.68rem;
+  gap: 4px;
+  font-size: 0.7rem;
   font-weight: 800;
   letter-spacing: 0.04em;
-  padding: 3px 8px;
-  border-radius: 6px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  border: none;
   text-transform: uppercase;
 }
 
 .msa-badge--completed {
-  background: #ecfdf5;
   color: #065f46;
-  border: 1px solid #a7f3d0;
 }
 
 .msa-badge--draft {
-  background: #fefce8;
   color: #854d0e;
-  border: 1px solid #fef08a;
 }
 
 .msa-badge--progress {
-  background: #eff6ff;
   color: #1e40af;
-  border: 1px solid #bfdbfe;
 }
 
 .msa-badge--not-recorded {
-  background: #f1f5f9;
-  color: #475569;
-  border: 1px solid #e2e8f0;
+  color: #64748b;
 }
 
 .msa-badge--offline {
-  background: #fef3c7;
   color: #b45309;
-  border: 1px solid #fde68a;
 }
 
 /* ==========================================================================
@@ -383,10 +382,10 @@
   text-align: center;
   background: #ffffff;
   border: 1px solid #e2e8f0;
-  border-radius: 16px;
-  padding: 22px 18px 20px 18px;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
-  gap: 16px;
+  border-radius: 14px;
+  padding: 16px 14px;
+  box-shadow: none;
+  gap: 12px;
 }
 
 .msa-avatar-mobile {
@@ -419,7 +418,7 @@
 
 .msa-student-calling-name {
   margin: 0;
-  font-size: 1.85rem;
+  font-size: 1.5rem;
   font-weight: 800;
   color: #0f172a;
   line-height: 1.15;
@@ -427,12 +426,12 @@
 }
 
 .msa-student-full-name {
-  margin: 4px 0 0 0;
-  font-size: 0.9rem;
+  margin: 3px 0 0 0;
+  font-size: 0.85rem;
   font-weight: 500;
   color: #64748b;
-  line-height: 1.35;
-  max-width: 90%;
+  line-height: 1.3;
+  max-width: 92%;
   word-break: break-word;
 }
 
@@ -440,18 +439,18 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  margin-top: 8px;
+  gap: 6px;
+  margin-top: 6px;
 }
 
 .msa-roll-number {
-  font-size: 0.85rem;
+  font-size: 0.82rem;
   font-weight: 700;
-  color: #1e40af;
-  background: #eff6ff;
-  border: 1px solid #dbeafe;
-  border-radius: 6px;
-  padding: 3px 8px;
+  color: #334155;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
 }
 
 .msa-id-divider {
@@ -604,35 +603,35 @@
 .msa-action-buttons-stack {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
 }
 
 .msa-action-btn {
   width: 100%;
-  height: 80px;
-  min-height: 75px;
-  border-radius: 14px;
-  border: 2px solid transparent;
+  height: 62px;
+  min-height: 60px;
+  border-radius: 12px;
+  border: 1px solid transparent;
   display: flex;
   align-items: center;
-  padding: 0 18px;
-  gap: 16px;
+  padding: 0 14px;
+  gap: 12px;
   cursor: pointer;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
   text-align: left;
-  transition: transform 0.1s ease, box-shadow 0.15s ease, filter 0.15s ease;
+  transition: transform 0.1s ease, filter 0.15s ease;
   box-sizing: border-box;
 }
 
 .msa-action-btn:active {
-  transform: scale(0.98);
+  transform: scale(0.985);
 }
 
 .msa-action-icon-circle {
-  width: 44px;
-  height: 44px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -648,58 +647,56 @@
 }
 
 .msa-action-title {
-  font-size: 1.25rem;
-  font-weight: 850;
-  letter-spacing: 0.04em;
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
   color: #ffffff;
   line-height: 1.15;
 }
 
 .msa-action-subtitle {
-  font-size: 0.8rem;
+  font-size: 0.76rem;
   font-weight: 500;
   color: rgba(255, 255, 255, 0.88);
-  margin-top: 2px;
+  margin-top: 1px;
 }
 
 /* PRESENT: Emerald Green */
 .msa-action-btn--present {
-  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  background: #059669;
   border-color: #047857;
-  box-shadow: 0 4px 14px rgba(5, 150, 105, 0.28);
+  box-shadow: none;
 }
 
 .msa-action-btn--present:hover {
-  filter: brightness(1.03);
-  box-shadow: 0 6px 18px rgba(5, 150, 105, 0.36);
+  filter: brightness(1.04);
 }
 
 .msa-action-btn--present.active {
-  outline: 4px solid rgba(5, 150, 105, 0.45);
+  outline: 3px solid rgba(5, 150, 105, 0.35);
 }
 
 /* ABSENT: Crimson Red */
 .msa-action-btn--absent {
-  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+  background: #dc2626;
   border-color: #b91c1c;
-  box-shadow: 0 4px 14px rgba(220, 38, 38, 0.28);
+  box-shadow: none;
 }
 
 .msa-action-btn--absent:hover {
-  filter: brightness(1.03);
-  box-shadow: 0 6px 18px rgba(220, 38, 38, 0.36);
+  filter: brightness(1.04);
 }
 
 .msa-action-btn--absent.active {
-  outline: 4px solid rgba(220, 38, 38, 0.45);
+  outline: 3px solid rgba(220, 38, 38, 0.35);
 }
 
 .msa-secondary-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
-  margin-top: 4px;
+  margin-top: 0;
 }
 
 .msa-secondary-btn {
@@ -744,26 +741,27 @@
 }
 
 .msa-stepper-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   width: 100%;
 }
 
 .msa-step-btn {
-  height: 48px;
-  border-radius: 12px;
-  font-size: 0.9rem;
+  height: 44px;
+  border-radius: 10px;
+  font-size: 0.85rem;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   cursor: pointer;
   transition: all 0.15s ease;
   user-select: none;
   border: 1px solid transparent;
+  padding: 0 8px;
+  white-space: nowrap;
 }
 
 .msa-step-btn:disabled {
@@ -772,7 +770,6 @@
 }
 
 .msa-step-btn--prev {
-  flex: 1;
   background: #ffffff;
   border-color: #cbd5e1;
   color: #334155;
@@ -783,7 +780,6 @@
 }
 
 .msa-step-btn--summary {
-  flex: 1.3;
   background: #eff6ff;
   border-color: #bfdbfe;
   color: #1d4ed8;
@@ -794,14 +790,13 @@
 }
 
 .msa-step-btn--roster {
-  flex: 1.3;
-  background: #eff6ff;
-  border-color: #bfdbfe;
-  color: #1d4ed8;
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #334155;
 }
 
 .msa-step-btn--roster:hover {
-  background: #dbeafe;
+  background: #f1f5f9;
 }
 
 .msa-summary-count-badge {
@@ -815,8 +810,8 @@
 }
 
 .msa-step-btn--next {
-  flex: 1;
   background: #2563eb;
+  border-color: #2563eb;
   color: #ffffff;
 }
 
@@ -1362,13 +1357,24 @@
   color: var(--text-main);
 }
 
+[data-theme="dark"] .msa-date-pill-wrapper,
+[data-theme="dark"] .msa-roll-number,
+[data-theme="dark"] .msa-badge--not-recorded {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+}
+
+[data-theme="dark"] .msa-roll-number {
+  color: var(--text-main);
+}
+
 [data-theme="dark"] .msa-back-btn,
 [data-theme="dark"] .msa-tool-btn,
-[data-theme="dark"] .msa-date-pill-wrapper,
 [data-theme="dark"] .msa-current-status-banner,
 [data-theme="dark"] .msa-mini-action-btn,
 [data-theme="dark"] .msa-step-btn--prev,
-[data-theme="dark"] .msa-badge--not-recorded,
+[data-theme="dark"] .msa-step-btn--roster,
 [data-theme="dark"] .msa-drawer-status-pill.unmarked {
   background: var(--bg-subtle);
   border-color: var(--border-hover);
@@ -1379,6 +1385,7 @@
 [data-theme="dark"] .msa-tool-btn:hover,
 [data-theme="dark"] .msa-mini-action-btn:hover,
 [data-theme="dark"] .msa-step-btn--prev:not(:disabled):hover,
+[data-theme="dark"] .msa-step-btn--roster:hover,
 [data-theme="dark"] .msa-drawer-item:hover,
 [data-theme="dark"] .msa-reason-chip:hover,
 [data-theme="dark"] .msa-modal-close:hover {
@@ -1386,25 +1393,42 @@
   color: #f8fafc;
 }
 
+[data-theme="dark"] .msa-badge--progress {
+  background: transparent;
+  border: none;
+  color: #93c5fd;
+}
+
 [data-theme="dark"] .msa-tool-btn--roster,
-[data-theme="dark"] .msa-tool-btn--summary,
-[data-theme="dark"] .msa-roll-number,
 [data-theme="dark"] .msa-mini-action-btn--reason,
 [data-theme="dark"] .msa-step-btn--summary,
-[data-theme="dark"] .msa-step-btn--roster,
 [data-theme="dark"] .msa-drawer-item.current,
-[data-theme="dark"] .msa-summary-mode-badge,
-[data-theme="dark"] .msa-badge--progress {
+[data-theme="dark"] .msa-summary-mode-badge {
   background: rgba(59, 130, 246, 0.16);
   border-color: rgba(59, 130, 246, 0.38);
   color: #93c5fd;
 }
 
+[data-theme="dark"] .msa-tool-btn--summary {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .msa-tool-btn--summary:hover {
+  background: #1d4ed8;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .msa-tool-btn--summary.active {
+  background: rgba(59, 130, 246, 0.22);
+  border-color: rgba(59, 130, 246, 0.45);
+  color: #93c5fd;
+}
+
 [data-theme="dark"] .msa-tool-btn--roster:hover,
-[data-theme="dark"] .msa-tool-btn--summary:hover,
 [data-theme="dark"] .msa-mini-action-btn--reason:hover,
-[data-theme="dark"] .msa-step-btn--summary:hover,
-[data-theme="dark"] .msa-step-btn--roster:hover {
+[data-theme="dark"] .msa-step-btn--summary:hover {
   background: rgba(59, 130, 246, 0.26);
 }
 
@@ -1448,7 +1472,12 @@
   background-color: #334155;
 }
 
-[data-theme="dark"] .msa-badge--completed,
+[data-theme="dark"] .msa-badge--completed {
+  background: transparent;
+  border: none;
+  color: #34d399;
+}
+
 [data-theme="dark"] .msa-marked-pill--present,
 [data-theme="dark"] .msa-drawer-status-pill.present,
 [data-theme="dark"] .msa-metric-card--present {
@@ -1462,7 +1491,12 @@
 }
 
 [data-theme="dark"] .msa-badge--draft,
-[data-theme="dark"] .msa-badge--offline,
+[data-theme="dark"] .msa-badge--offline {
+  background: transparent;
+  border: none;
+  color: #fbbf24;
+}
+
 [data-theme="dark"] .msa-metric-card--unrecorded {
   background: rgba(245, 158, 11, 0.16);
   border-color: rgba(245, 158, 11, 0.38);

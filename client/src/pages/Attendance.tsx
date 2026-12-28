@@ -21,6 +21,7 @@ import {
   Edit3
 } from 'lucide-react';
 import {
+  Alert,
   Badge,
   Paper,
   Button,
@@ -165,9 +166,14 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
     return JSON.stringify(attendanceMap) !== initialAttendanceSnapshot;
   }, [attendanceMap, initialAttendanceSnapshot]);
 
+  const isPastDateLockedForTeacher = useMemo(
+    () => selectedDate < getColomboCivilDate() && !isUserAdmin(user),
+    [selectedDate, user]
+  );
+
   const canManageSelectedClass = useMemo(
-    () => serverCanManage ?? canUserManageClassAttendance(user, selectedClassId),
-    [user, selectedClassId, serverCanManage]
+    () => (serverCanManage ?? canUserManageClassAttendance(user, selectedClassId, selectedDate)) && !isPastDateLockedForTeacher,
+    [user, selectedClassId, selectedDate, serverCanManage, isPastDateLockedForTeacher]
   );
 
   const isUnsubmitted = useMemo(() => {
@@ -682,6 +688,12 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
 
   // Execute Submission (Draft or Final) - returns Promise<boolean>
   const handleSaveAttendance = async (mode: 'draft' | 'submitted'): Promise<boolean> => {
+    if (isPastDateLockedForTeacher) {
+      setErrorMessage(
+        `Teachers cannot record or modify attendance for past dates (${selectedDate}). Only today's register (${getColomboCivilDate()}) may be edited.`
+      );
+      return false;
+    }
     if (!canManageSelectedClass) {
       setErrorMessage('Read-only oversight view: only the assigned class teacher or an administrator can modify this register.');
       return false;
@@ -1078,6 +1090,61 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
     [sections, secondarySections]
   );
 
+  const renderSectionCard = (sec: any) => {
+    let submittedCount = 0;
+    let draftCount = 0;
+    (sec.classes || []).forEach((c: any) => {
+      const sum = dailySummaries[c.id];
+      if (sum?.session_status === 'submitted') submittedCount++;
+      else if (sum?.session_status === 'draft') draftCount++;
+    });
+    const isAllSubmitted = sec.classCount > 0 && submittedCount === sec.classCount;
+
+    return (
+      <Paper
+        key={sec.id}
+        p="md"
+        radius="md"
+        withBorder
+        className="att-section-card"
+        onClick={() => setSelectedSectionId(sec.id)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            setSelectedSectionId(sec.id);
+          }
+        }}
+      >
+        <Text fw={750} size="md" c="var(--text-main)" mb={4}>
+          {sec.name}
+        </Text>
+
+        <Text size="xs" c="dimmed" mb="md">
+          {sec.classCount} Classes &bull; {sec.totalStudents} Pupils
+          {sec.grade_range ? ` \u2022 Grades ${sec.grade_range}` : ''}
+        </Text>
+
+        <div className="att-card-footer">
+          <Text
+            size="xs"
+            fw={600}
+            c={isAllSubmitted || submittedCount > 0 ? 'var(--present)' : draftCount > 0 ? 'var(--late)' : 'dimmed'}
+            style={{ fontVariantNumeric: 'tabular-nums' }}
+            title={`${submittedCount} of ${sec.classCount} classes submitted`}
+          >
+            {draftCount > 0 && submittedCount === 0
+              ? `${submittedCount}/${sec.classCount} \u00B7 ${draftCount} Draft`
+              : `${submittedCount}/${sec.classCount}`}
+          </Text>
+          <span className="att-card-arrow">
+            View Classes &rarr;
+          </span>
+        </div>
+      </Paper>
+    );
+  };
+
   if (selectedClassId && displayMode === 'card') {
     return (
       <MobileSequentialAttendance
@@ -1122,13 +1189,13 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
 
         <div className="attendance-actions">
           {/* Date Quick Nav & Calendar Selector */}
-          <Group gap={6} align="center" wrap="nowrap">
-            <Button.Group>
+          <Group gap={8} align="center" wrap="nowrap" className="attendance-date-nav-group">
+            <Button.Group className="attendance-date-stepper">
               <Button
                 variant="default"
                 size="sm"
                 px={8}
-                style={{ height: 36 }}
+                className="attendance-date-btn"
                 onClick={() => handleAttemptLeave(() => handleShiftDate(-1))}
                 title="Previous Day"
                 aria-label="Previous Day"
@@ -1140,7 +1207,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                 color={selectedDate === getColomboCivilDate() ? 'blue' : undefined}
                 size="sm"
                 px={12}
-                style={{ height: 36, fontWeight: 600 }}
+                className="attendance-date-btn attendance-date-today-btn"
                 onClick={() => handleAttemptLeave(() => handleGoToday())}
                 title="Jump to Today"
               >
@@ -1150,7 +1217,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                 variant="default"
                 size="sm"
                 px={8}
-                style={{ height: 36 }}
+                className="attendance-date-btn"
                 disabled={selectedDate >= getColomboCivilDate()}
                 onClick={() => handleAttemptLeave(() => handleShiftDate(1))}
                 title={selectedDate >= getColomboCivilDate() ? 'Future dates cannot be recorded' : 'Next Day'}
@@ -1180,13 +1247,14 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
 
           {/* Clear Toggle for Table / Card Mode */}
           <SegmentedControl
+            className="attendance-mode-toggle"
             value={displayMode}
             onChange={(val: any) => handleDisplayModeChange(val)}
             data={[
               {
                 value: 'table',
                 label: (
-                  <Group gap={6} align="center" wrap="nowrap">
+                  <Group gap={6} align="center" justify="center" wrap="nowrap">
                     <LayoutList size={15} />
                     <span>Table Mode</span>
                   </Group>
@@ -1195,7 +1263,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
               {
                 value: 'card',
                 label: (
-                  <Group gap={6} align="center" wrap="nowrap">
+                  <Group gap={6} align="center" justify="center" wrap="nowrap">
                     <Sparkles size={15} />
                     <span>Card Mode</span>
                   </Group>
@@ -1265,9 +1333,9 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                 School Sections
               </Text>
 
-              <Badge color="blue" variant="light" size="sm">
+              <Text size="xs" c="dimmed" fw={600}>
                 {sections.length} Section{sections.length !== 1 ? 's' : ''} Accessible
-              </Badge>
+              </Text>
             </Group>
           </Paper>
 
@@ -1291,74 +1359,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                     </Text>
                   </Group>
                   <SimpleGrid cols={{ base: 1, sm: 2, md: 3 }} spacing="md">
-                    {secondarySections.map((sec) => {
-                      let submittedCount = 0;
-                      let draftCount = 0;
-                      (sec.classes || []).forEach((c: any) => {
-                        const sum = dailySummaries[c.id];
-                        if (sum?.session_status === 'submitted') submittedCount++;
-                        else if (sum?.session_status === 'draft') draftCount++;
-                      });
-                      const isAllSubmitted = sec.classCount > 0 && submittedCount === sec.classCount;
-
-                      return (
-                        <Paper
-                          key={sec.id}
-                          p="md"
-                          radius="md"
-                          withBorder
-                          className="att-section-card"
-                          onClick={() => setSelectedSectionId(sec.id)}
-                          role="button"
-                          tabIndex={0}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              setSelectedSectionId(sec.id);
-                            }
-                          }}
-                        >
-                          <Group justify="space-between" align="center" mb="xs">
-                            <Text fw={750} size="md" c="var(--text-main)">
-                              {sec.name}
-                            </Text>
-                            {sec.grade_range && (
-                              <Badge variant="light" color="blue" size="xs">
-                                Grades {sec.grade_range}
-                              </Badge>
-                            )}
-                          </Group>
-
-                          <Text size="xs" c="dimmed" mb="md">
-                            {sec.classCount} Classes &bull; {sec.totalStudents} Pupils
-                          </Text>
-
-                          <div className="att-card-footer">
-                            <div>
-                              {isAllSubmitted ? (
-                                <Badge color="green" variant="filled" size="xs">
-                                  {sec.classCount}/{sec.classCount} Classes Submitted
-                                </Badge>
-                              ) : submittedCount > 0 ? (
-                                <Badge color="green" variant="light" size="xs">
-                                  {submittedCount}/{sec.classCount} Classes Submitted
-                                </Badge>
-                              ) : draftCount > 0 ? (
-                                <Badge color="yellow" variant="light" size="xs">
-                                  {draftCount} Draft in Progress
-                                </Badge>
-                              ) : (
-                                <Badge color="gray" variant="light" size="xs">
-                                  0/{sec.classCount} Classes Submitted
-                                </Badge>
-                              )}
-                            </div>
-                            <span className="att-card-arrow">
-                              View Classes &rarr;
-                            </span>
-                          </div>
-                        </Paper>
-                      );
-                    })}
+                    {secondarySections.map(renderSectionCard)}
                   </SimpleGrid>
                 </div>
               )}
@@ -1374,74 +1375,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                     </Text>
                   </Group>
                   <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="md">
-                    {collegiateSections.map((sec) => {
-                      let submittedCount = 0;
-                      let draftCount = 0;
-                      (sec.classes || []).forEach((c: any) => {
-                        const sum = dailySummaries[c.id];
-                        if (sum?.session_status === 'submitted') submittedCount++;
-                        else if (sum?.session_status === 'draft') draftCount++;
-                      });
-                      const isAllSubmitted = sec.classCount > 0 && submittedCount === sec.classCount;
-
-                      return (
-                        <Paper
-                          key={sec.id}
-                          p="md"
-                          radius="md"
-                          withBorder
-                          className="att-section-card"
-                          onClick={() => setSelectedSectionId(sec.id)}
-                          role="button"
-                          tabIndex={0}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              setSelectedSectionId(sec.id);
-                            }
-                          }}
-                        >
-                          <Group justify="space-between" align="center" mb="xs">
-                            <Text fw={750} size="md" c="var(--text-main)">
-                              {sec.name}
-                            </Text>
-                            {sec.grade_range && (
-                              <Badge variant="light" color="blue" size="xs">
-                                Grades {sec.grade_range}
-                              </Badge>
-                            )}
-                          </Group>
-
-                          <Text size="xs" c="dimmed" mb="md">
-                            {sec.classCount} Classes &bull; {sec.totalStudents} Pupils
-                          </Text>
-
-                          <div className="att-card-footer">
-                            <div>
-                              {isAllSubmitted ? (
-                                <Badge color="green" variant="filled" size="xs">
-                                  {sec.classCount}/{sec.classCount} Classes Submitted
-                                </Badge>
-                              ) : submittedCount > 0 ? (
-                                <Badge color="green" variant="light" size="xs">
-                                  {submittedCount}/{sec.classCount} Classes Submitted
-                                </Badge>
-                              ) : draftCount > 0 ? (
-                                <Badge color="yellow" variant="light" size="xs">
-                                  {draftCount} Draft in Progress
-                                </Badge>
-                              ) : (
-                                <Badge color="gray" variant="light" size="xs">
-                                  0/{sec.classCount} Classes Submitted
-                                </Badge>
-                              )}
-                            </div>
-                            <span className="att-card-arrow">
-                              View Classes &rarr;
-                            </span>
-                          </div>
-                        </Paper>
-                      );
-                    })}
+                    {collegiateSections.map(renderSectionCard)}
                   </SimpleGrid>
                 </div>
               )}
@@ -1473,31 +1407,29 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                     {currentSection?.name || 'Section Classes'}
                   </Text>
                   {currentSection?.grade_range && (
-                    <Badge variant="light" color="blue" size="xs">
-                      Grades {currentSection.grade_range}
-                    </Badge>
+                    <Text size="xs" c="dimmed">
+                      &bull; Grades {currentSection.grade_range}
+                    </Text>
                   )}
                 </Group>
               </Group>
 
-              <Badge
-                color={
-                  activeClassesInCurrentSection.filter((c: any) => dailySummaries[c.id]?.session_status === 'submitted').length > 0
-                    ? 'green'
-                    : 'gray'
-                }
-                variant={
-                  activeClassesInCurrentSection.length > 0 &&
-                  activeClassesInCurrentSection.filter((c: any) => dailySummaries[c.id]?.session_status === 'submitted').length ===
-                    activeClassesInCurrentSection.length
-                    ? 'filled'
-                    : 'light'
-                }
-                size="sm"
-              >
-                {activeClassesInCurrentSection.filter((c: any) => dailySummaries[c.id]?.session_status === 'submitted').length}/
-                {activeClassesInCurrentSection.length} Classes Submitted
-              </Badge>
+              {(() => {
+                const submittedInSec = activeClassesInCurrentSection.filter(
+                  (c: any) => dailySummaries[c.id]?.session_status === 'submitted'
+                ).length;
+                return (
+                  <Text
+                    size="xs"
+                    fw={600}
+                    c={submittedInSec > 0 ? 'var(--present)' : 'dimmed'}
+                    style={{ fontVariantNumeric: 'tabular-nums' }}
+                    title={`${submittedInSec} of ${activeClassesInCurrentSection.length} classes submitted`}
+                  >
+                    {submittedInSec}/{activeClassesInCurrentSection.length}
+                  </Text>
+                );
+              })()}
             </Group>
           </Paper>
 
@@ -1532,14 +1464,9 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                       }
                     }}
                   >
-                    <Group justify="space-between" align="flex-start" mb="xs">
-                      <Text fw={750} size="lg" c="var(--text-main)">
-                        {cls.name}
-                      </Text>
-                      <Badge variant="light" color={isSubmitted ? 'green' : 'blue'} size="sm">
-                        Grade {cls.grade}
-                      </Badge>
-                    </Group>
+                    <Text fw={750} size="lg" c="var(--text-main)" mb="xs">
+                      {cls.name}
+                    </Text>
 
                     <Text size="xs" c="dimmed" mb={4} lineClamp={1}>
                       Teacher: <span style={{ color: 'var(--text-main)', fontWeight: 600 }}>{cleanTeacher || 'Unassigned'}</span>
@@ -1547,25 +1474,21 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
 
                     <Text size="xs" c="dimmed" mb="md">
                       <Users size={13} style={{ display: 'inline', verticalAlign: 'middle', marginRight: 4 }} />
-                      {cls.student_count || 0} Pupils
+                      {cls.student_count || 0} Pupils &bull; Grade {cls.grade}
                     </Text>
 
                     <div className="att-card-footer">
-                      <div>
-                        {isSubmitted ? (
-                          <Badge color="green" variant="light" size="xs">
-                            ✓ Submitted ({summary.present_count ?? 0}/{summary.enrolled_count ?? cls.student_count ?? 0})
-                          </Badge>
-                        ) : isDraft ? (
-                          <Badge color="yellow" variant="light" size="xs">
-                            ✎ Draft in Progress
-                          </Badge>
-                        ) : (
-                          <Badge color="gray" variant="light" size="xs">
-                            Pending Roll-Call
-                          </Badge>
-                        )}
-                      </div>
+                      <Text
+                        size="xs"
+                        fw={600}
+                        c={isSubmitted ? 'var(--present)' : isDraft ? 'var(--late)' : 'dimmed'}
+                      >
+                        {isSubmitted
+                          ? `\u2713 Submitted (${summary.present_count ?? 0}/${summary.enrolled_count ?? cls.student_count ?? 0})`
+                          : isDraft
+                          ? '\u270E Draft in Progress'
+                          : 'Pending Roll-Call'}
+                      </Text>
                       <span className="att-card-arrow">
                         {isSubmitted ? 'Review Register' : (displayMode === 'card' ? 'Roll-Call' : 'Open Register')} &rarr;
                       </span>
@@ -1613,9 +1536,9 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                   {currentSection?.name || 'Section'}
                 </Text>
                 <ChevronRight size={14} color="#94a3b8" />
-                <Badge color="blue" size="sm" variant="filled">
+                <Text fw={700} size="sm" c="var(--text-main)">
                   {currentClass?.name || `Class ${selectedClassId}`}
-                </Badge>
+                </Text>
                 <Badge
                   color={isSubmittedState ? 'green' : existingSession ? 'yellow' : 'gray'}
                   variant="light"
@@ -1674,12 +1597,24 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                   </Button.Group>
                 </Group>
               ) : (
-                <Badge color="gray" variant="light" size="sm">
-                  Read-Only Oversight
+                <Badge color={isPastDateLockedForTeacher ? 'orange' : 'gray'} variant="light" size="sm">
+                  {isPastDateLockedForTeacher ? 'Past Date Locked (Read-Only)' : 'Read-Only Oversight'}
                 </Badge>
               )}
             </Group>
           </Paper>
+
+          {isPastDateLockedForTeacher && (
+            <Alert
+              icon={<AlertTriangle size={16} />}
+              color="orange"
+              variant="light"
+              mb="sm"
+              data-testid="past-attendance-locked-banner"
+            >
+              Past-date attendance ({selectedDate}) is locked for teachers. You may view historical records read-only, while only today&apos;s register ({getColomboCivilDate()}) can be taken or updated.
+            </Alert>
+          )}
 
           {/* Feedback / Alert Banners */}
           {saveSuccessMsg && (

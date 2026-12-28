@@ -10,6 +10,7 @@ import {
   AttendanceServiceError
 } from '../src/services/attendanceService.js';
 import { computeCanonicalPayloadHash } from '../src/validation/attendanceValidation.js';
+import { getColomboCivilDate } from '../src/utils/dateUtils.js';
 
 describe('PR-004 Concurrency & Contention Tests (ATT-038, ATT-057, ATT-060)', () => {
   let fixture: TestFixtureData;
@@ -65,8 +66,8 @@ describe('PR-004 Concurrency & Contention Tests (ATT-038, ATT-057, ATT-060)', ()
     const fp1 = getValidFingerprint(db1, fixture.testClassA.id, 1, date1);
     const fp2 = getValidFingerprint(db2, fixture.testClassA.id, 1, date2);
 
-    // Write on connection 1
-    const res1 = processAttendanceSubmission(db1, fixture.classTeacher, {
+    // Write on connection 1 (admin multi-date entry)
+    const res1 = processAttendanceSubmission(db1, fixture.adminUser, {
       classId: fixture.testClassA.id,
       date: date1,
       mode: 'submitted',
@@ -78,7 +79,7 @@ describe('PR-004 Concurrency & Contention Tests (ATT-038, ATT-057, ATT-060)', ()
     });
 
     // Write on connection 2 immediately afterwards on same DB file in WAL mode
-    const res2 = processAttendanceSubmission(db2, fixture.classTeacher, {
+    const res2 = processAttendanceSubmission(db2, fixture.adminUser, {
       classId: fixture.testClassA.id,
       date: date2,
       mode: 'submitted',
@@ -136,7 +137,7 @@ describe('PR-004 Concurrency & Contention Tests (ATT-038, ATT-057, ATT-060)', ()
 
   // ATT-060: Revision conflict race condition test
   it('ATT-060: detects revision conflict race condition when two concurrent clients submit against same base revision', () => {
-    const date = '2026-04-06';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(db1, fixture.testClassA.id, 1, date);
 
     // Initial session created at revision 1

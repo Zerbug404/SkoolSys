@@ -13,7 +13,11 @@ import {
   FileSpreadsheet,
   Activity,
   Calendar,
-  Info
+  Info,
+  Database,
+  Layers,
+  LayoutGrid,
+  History
 } from 'lucide-react';
 import { api } from '../api/client';
 import { getColomboCivilDate } from '../utils/dateUtils';
@@ -82,6 +86,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, user }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [dashboardSummary, setDashboardSummary] = useState<any | null>(null);
+  const [backupStatus, setBackupStatus] = useState<any | null>(null);
 
   // Teacher selected class (for teachers with multiple classes)
   const [teacherSelectedClassId] = useState<number | null>(null);
@@ -92,13 +97,17 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, user }) => {
       setError(null);
       const today = getColomboCivilDate();
 
-      const [studentsRes, classesRes, dailyRes, summaryRes, classroomRes] = await Promise.all([
+      const [studentsRes, classesRes, dailyRes, summaryRes, classroomRes, managedBackupRes] = await Promise.all([
         api.getStudents().catch(() => ({ count: 0, students: [] })),
         api.getClasses().catch(() => ({ classes: [] })),
         api.getDailyAttendanceReport(today).catch(() => ({ classes: [], absentStudents: [] })),
         api.getDashboardSummary(today).catch(() => null),
-        api.getClassroomStatusOverview().catch(() => null)
+        api.getClassroomStatusOverview().catch(() => null),
+        isUserAdmin(user) ? api.getManagedBackupStatus().catch(() => null) : Promise.resolve(null)
       ]);
+      if (isUserAdmin(user)) {
+        setBackupStatus(managedBackupRes);
+      }
 
       const classes = classesRes.classes || [];
       setClassesList(classes);
@@ -692,6 +701,70 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, user }) => {
           ==================================================================== */}
       {activeView === 'admin' && (
         <>
+          {/* Compact End-of-School Backup Reminder (Admin / Super Admin Only — disappears once today's backup is taken) */}
+          {isUserAdmin(user) && backupStatus?.notification?.visible && (
+            <section
+              className={`kcc-alert ${backupStatus.notification.storageWarning ? 'kcc-alert--danger' : 'kcc-alert--warning'}`}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '0.75rem',
+                padding: '0.75rem 1.1rem',
+                marginBottom: '1rem',
+                borderRadius: 'var(--radius-lg, 12px)',
+                background: 'var(--bg-card, #ffffff)',
+                border: '1px solid var(--primary-border, #bfdbfe)',
+                boxShadow: 'var(--shadow-xs)'
+              }}
+              aria-label="Daily backup notification"
+              data-testid="admin-backup-notification"
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.7rem' }}>
+                <div
+                  style={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: 8,
+                    background: 'var(--primary-light, #eff6ff)',
+                    color: 'var(--primary, #2563eb)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0
+                  }}
+                >
+                  <Database size={16} />
+                </div>
+                <div>
+                  <strong style={{ fontSize: '0.9rem', color: 'var(--text-main)', display: 'block' }}>
+                    {backupStatus.schedule?.isSchoolEndedNow
+                      ? `School Day Ended (${backupStatus.schedule.schoolEndTime}) — Backup Reminder`
+                      : 'Daily Backup Reminder'}
+                  </strong>
+                  <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                    {backupStatus.dailyStatus?.remainingMissedDates?.length > 0
+                      ? 'Missed prior school day(s) need backup. Open the Backup page to update daily & master backups.'
+                      : backupStatus.notification?.storageWarning
+                        ? `Backup storage is ${backupStatus.storage?.usagePercent}% full. Review backups on the Backup page.`
+                        : "Take today's daily & master backup on the Backup page to clear this reminder."}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => onNavigate('admin-backup')}
+                data-testid="backup-redirect-btn"
+              >
+                <span>Open Backup Page</span>
+                <ArrowRight size={13} />
+              </button>
+            </section>
+          )}
+
           {/* ====================================================================
               SECTION B: PRIMARY KPI ROW (4 DISCIPLINED CARDS)
               ==================================================================== */}
@@ -812,8 +885,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, user }) => {
                         type="button"
                         onClick={item.onAction}
                         className="btn btn-secondary btn-sm kcc-attention-action-btn"
+                        aria-label={item.actionLabel}
+                        title={item.actionLabel}
                       >
-                        <span>{item.actionLabel}</span>
+                        <span className="kcc-btn-hide-mobile">{item.actionLabel}</span>
                         <ArrowRight size={13} />
                       </button>
                     )}
@@ -840,8 +915,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, user }) => {
                   type="button"
                   onClick={() => onNavigate('sections')}
                   className="btn btn-secondary btn-sm kcc-link-btn"
+                  aria-label="Manage Sections"
+                  title="Manage Sections"
                 >
-                  <span>Manage Sections</span>
+                  <Layers size={13} />
+                  <span className="kcc-btn-hide-mobile">Manage Sections</span>
                   <ArrowRight size={13} />
                 </button>
               </div>
@@ -920,47 +998,40 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, user }) => {
                 </table>
               </div>
 
-              {/* Mobile Card Stack View */}
-              <div className="kcc-section-mobile-cards">
+              {/* Mobile Minimalist Hairline Table View */}
+              <div className="kcc-section-mobile-cards" role="table" aria-label="Attendance by Section">
+                <div className="kcc-sec-mobile-thead" role="row">
+                  <span role="columnheader">Section</span>
+                  <span role="columnheader" className="kcc-sec-col-num" title="Enrolled">Enr</span>
+                  <span role="columnheader" className="kcc-sec-col-num" title="Present">Pres</span>
+                  <span role="columnheader" className="kcc-sec-col-num" title="Absent">Abs</span>
+                  <span role="columnheader" className="kcc-sec-col-num" title="Submitted Classes">Reg</span>
+                </div>
                 {dashboardSummary?.sections?.map((sec: any) => {
                   const headNames = sec.section_heads && sec.section_heads.length > 0
                     ? sec.section_heads
                         .map((h: any) => h.full_name.replace(/^DEMO ONLY:\s*/i, '').replace(/\s*\([^)]*\)/g, '').trim())
                         .join(', ')
                     : 'Unassigned';
+                  const isAllSubmitted = sec.classes_count > 0 && sec.submitted_classes === sec.classes_count;
 
                   return (
-                    <div key={sec.id} className="kcc-sec-mobile-card">
-                      <div className="kcc-sec-mobile-header">
-                        <div>
-                          <div className="kcc-sec-mobile-title">{sec.name}</div>
-                          <div className="kcc-sec-mobile-sub">{sec.grade_range} • {headNames}</div>
+                    <div key={sec.id} className="kcc-sec-mobile-card" role="row">
+                      <div className="kcc-sec-mobile-main" role="cell">
+                        <div className="kcc-sec-mobile-title">{sec.name}</div>
+                        <div className="kcc-sec-mobile-sub">
+                          {sec.grade_range} · {headNames}
+                          {sec.attendance_rate !== null ? ` · ${sec.attendance_rate}%` : ''}
                         </div>
-                        <span className={`kcc-sub-badge ${sec.submitted_classes === sec.classes_count ? 'completed' : 'pending'}`}>
-                          {sec.submitted_classes} / {sec.classes_count} Classes
+                      </div>
+                      <span className="kcc-sec-col-num kcc-sec-stat-val" role="cell">{sec.student_count}</span>
+                      <span className="kcc-sec-col-num kcc-sec-stat-val text-present" role="cell">{sec.present}</span>
+                      <span className="kcc-sec-col-num kcc-sec-stat-val text-absent" role="cell">{sec.absent}</span>
+                      <span className="kcc-sec-col-num" role="cell">
+                        <span className={`kcc-sub-badge kcc-sec-mobile-badge ${isAllSubmitted ? 'completed' : 'pending'}`}>
+                          {sec.submitted_classes}/{sec.classes_count}
                         </span>
-                      </div>
-
-                      <div className="kcc-sec-mobile-stats">
-                        <div className="kcc-sec-mobile-stat">
-                          <span className="kcc-sec-stat-label">Enrolled</span>
-                          <span className="kcc-sec-stat-val">{sec.student_count}</span>
-                        </div>
-                        <div className="kcc-sec-mobile-stat">
-                          <span className="kcc-sec-stat-label">Present</span>
-                          <span className="kcc-sec-stat-val text-present">{sec.present}</span>
-                        </div>
-                        <div className="kcc-sec-mobile-stat">
-                          <span className="kcc-sec-stat-label">Absent</span>
-                          <span className="kcc-sec-stat-val text-absent">{sec.absent}</span>
-                        </div>
-                        <div className="kcc-sec-mobile-stat">
-                          <span className="kcc-sec-stat-label">Rate</span>
-                          <span className="kcc-sec-stat-val">
-                            {sec.attendance_rate !== null ? `${sec.attendance_rate}%` : 'Pending'}
-                          </span>
-                        </div>
-                      </div>
+                      </span>
                     </div>
                   );
                 })}
@@ -978,8 +1049,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, user }) => {
                   type="button"
                   onClick={() => onNavigate('classroom-status')}
                   className="btn btn-secondary btn-sm kcc-link-btn"
+                  aria-label="Full Grid"
+                  title="Full Grid"
                 >
-                  <span>Full Grid</span>
+                  <LayoutGrid size={13} />
+                  <span className="kcc-btn-hide-mobile">Full Grid</span>
                   <ArrowRight size={13} />
                 </button>
               </div>
@@ -1053,19 +1127,26 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, user }) => {
               ) : (
                 /* Outside School Hours State (Weekend or Post-School) */
                 <div className="kcc-classroom-inactive-view">
-                  <div className="kcc-inactive-icon-wrap neutral">
-                    <Clock size={24} />
+                  <div className="kcc-inactive-main">
+                    <div className="kcc-inactive-icon-wrap neutral">
+                      <Clock size={20} />
+                    </div>
+                    <div className="kcc-inactive-copy">
+                      <h3 className="kcc-inactive-title">Outside School Hours</h3>
+                      <p className="kcc-inactive-desc">
+                        Live walkthrough reporting operates during active school teaching periods (Monday–Friday). Current period tracking is inactive.
+                      </p>
+                    </div>
                   </div>
-                  <h3 className="kcc-inactive-title">Outside School Hours</h3>
-                  <p className="kcc-inactive-desc">
-                    Live walkthrough reporting operates during active school teaching periods (Monday–Friday). Current period tracking is inactive.
-                  </p>
                   <button
                     type="button"
                     onClick={() => onNavigate('classroom-status')}
-                    className="btn btn-secondary btn-sm"
+                    className="btn btn-secondary btn-sm kcc-inactive-cta"
+                    aria-label="View Historical Logs"
+                    title="View Historical Logs"
                   >
-                    <span>View Historical Logs</span>
+                    <History size={13} />
+                    <span className="kcc-btn-hide-mobile">View Historical Logs</span>
                     <ArrowRight size={13} />
                   </button>
                 </div>
@@ -1088,8 +1169,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, user }) => {
                 type="button"
                 onClick={() => onNavigate('audit')}
                 className="btn btn-secondary btn-sm kcc-link-btn"
+                aria-label="Full Audit Trail"
+                title="Full Audit Trail"
               >
-                <span>Full Audit Trail</span>
+                <History size={13} />
+                <span className="kcc-btn-hide-mobile">Full Audit Trail</span>
                 <ArrowRight size={13} />
               </button>
             </div>
@@ -1104,7 +1188,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, user }) => {
                 {formattedLogs.map((log) => (
                   <div key={log.id} className="kcc-activity-item">
                     <div className="kcc-activity-user-initial" aria-hidden="true">
-                      {log.username.charAt(0).toUpperCase()}
+                      <Activity size={13} />
                     </div>
                     <div className="kcc-activity-details">
                       <div className="kcc-activity-primary-line">

@@ -932,6 +932,9 @@ export function initDatabase() {
   }
 
   ensureStaffProfileMetaColumns(db);
+  ensureStudentImportBatchTable(db);
+  ensureBackupManagementTables(db);
+  ensureStaffImportBatchTable(db);
 
   db.exec(`
     CREATE VIEW IF NOT EXISTS effective_daily_attendance AS
@@ -995,6 +998,134 @@ export function ensureStaffProfileMetaColumns(targetDb: DatabaseSync = db): void
     verifiedStaffMetaDbs.add(targetDb);
   } catch {
     // Non-fatal if tables are being created in custom migration order
+  }
+}
+
+const verifiedStudentBatchDbs = new WeakSet<DatabaseSync>();
+
+/**
+ * Ensures idempotent `student_import_batches` table exists for import batch history
+ * and duplicate-submission protection across both live DBs and isolated test fixtures.
+ */
+export function ensureStudentImportBatchTable(targetDb: DatabaseSync = db): void {
+  if (verifiedStudentBatchDbs.has(targetDb)) return;
+  try {
+    targetDb.exec(`
+      CREATE TABLE IF NOT EXISTS student_import_batches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        idempotency_key TEXT UNIQUE,
+        import_mode TEXT NOT NULL CHECK(import_mode IN ('create', 'update')),
+        error_policy TEXT NOT NULL CHECK(error_policy IN ('reject_all', 'valid_only')),
+        academic_year_id INTEGER REFERENCES academic_years(id),
+        actor_staff_id INTEGER REFERENCES staff(id) ON DELETE SET NULL,
+        actor_username TEXT,
+        total_rows INTEGER NOT NULL DEFAULT 0,
+        valid_count INTEGER NOT NULL DEFAULT 0,
+        imported_count INTEGER NOT NULL DEFAULT 0,
+        updated_count INTEGER NOT NULL DEFAULT 0,
+        skipped_count INTEGER NOT NULL DEFAULT 0,
+        warning_count INTEGER NOT NULL DEFAULT 0,
+        affected_classes_json TEXT,
+        summary_json TEXT,
+        created_at TEXT DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_student_import_batches_created ON student_import_batches(created_at DESC);
+    `);
+    verifiedStudentBatchDbs.add(targetDb);
+  } catch {
+    // Non-fatal if schema is in flux
+  }
+}
+
+const verifiedBackupMgmtDbs = new WeakSet<DatabaseSync>();
+
+/**
+ * Ensures idempotent `backup_policies` and `backup_history` tables exist
+ * for automated daily/master backups, missed-day catch-up, and retention pruning.
+ */
+export function ensureBackupManagementTables(targetDb: DatabaseSync = db): void {
+  if (verifiedBackupMgmtDbs.has(targetDb)) return;
+  try {
+    targetDb.exec(`
+      CREATE TABLE IF NOT EXISTS backup_policies (
+        id INTEGER PRIMARY KEY CHECK(id = 1),
+        auto_backup_enabled INTEGER NOT NULL DEFAULT 1 CHECK(auto_backup_enabled IN (0, 1)),
+        auto_catchup_enabled INTEGER NOT NULL DEFAULT 1 CHECK(auto_catchup_enabled IN (0, 1)),
+        use_school_end_time INTEGER NOT NULL DEFAULT 1 CHECK(use_school_end_time IN (0, 1)),
+        fallback_trigger_time TEXT NOT NULL DEFAULT '13:30',
+        compression_enabled INTEGER NOT NULL DEFAULT 1 CHECK(compression_enabled IN (0, 1)),
+        retention_daily_count INTEGER NOT NULL DEFAULT 14 CHECK(retention_daily_count >= 1 AND retention_daily_count <= 90),
+        retention_master_count INTEGER NOT NULL DEFAULT 3 CHECK(retention_master_count >= 1 AND retention_master_count <= 20),
+        max_storage_mb INTEGER NOT NULL DEFAULT 250 CHECK(max_storage_mb >= 20 AND max_storage_mb <= 10240),
+        reminder_dismissed_date TEXT,
+        tracking_start_date TEXT,
+        updated_by_staff_id INTEGER REFERENCES staff(id) ON DELETE SET NULL,
+        updated_at TEXT DEFAULT (datetime('now'))
+      );
+
+      CREATE TABLE IF NOT EXISTS backup_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        backup_kind TEXT NOT NULL CHECK(backup_kind IN ('daily', 'master', 'catchup')),
+        trigger_source TEXT NOT NULL CHECK(trigger_source IN ('auto_scheduled', 'auto_catchup', 'manual_daily', 'manual_master', 'promoted_master')),
+        target_date TEXT NOT NULL,
+        covered_dates_json TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL CHECK(status IN ('completed', 'failed', 'pruned')),
+        file_name TEXT,
+        file_path TEXT,
+        storage_format TEXT NOT NULL DEFAULT 'sqlite_gzip' CHECK(storage_format IN ('sqlite_gzip', 'sqlite_raw')),
+        raw_bytes INTEGER NOT NULL DEFAULT 0,
+        compressed_bytes INTEGER NOT NULL DEFAULT 0,
+        sha256 TEXT,
+        integrity_verified INTEGER NOT NULL DEFAULT 0 CHECK(integrity_verified IN (0, 1)),
+        is_pinned INTEGER NOT NULL DEFAULT 0 CHECK(is_pinned IN (0, 1)),
+        error_message TEXT,
+        created_by_staff_id INTEGER REFERENCES staff(id) ON DELETE SET NULL,
+        created_by_username TEXT,
+        created_at TEXT DEFAULT (datetime('now')),
+        pruned_at TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_backup_history_kind_date ON backup_history(backup_kind, target_date DESC);
+      CREATE INDEX IF NOT EXISTS idx_backup_history_status ON backup_history(status, created_at DESC);
+    `);
+    verifiedBackupMgmtDbs.add(targetDb);
+  } catch {
+    // Non-fatal if schema is in flux
+  }
+}
+
+const verifiedStaffBatchDbs = new WeakSet<DatabaseSync>();
+
+/**
+ * Ensures idempotent `staff_import_batches` table exists for staff bulk import/update
+ * batch history and duplicate-submission protection.
+ */
+export function ensureStaffImportBatchTable(targetDb: DatabaseSync = db): void {
+  if (verifiedStaffBatchDbs.has(targetDb)) return;
+  try {
+    targetDb.exec(`
+      CREATE TABLE IF NOT EXISTS staff_import_batches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        idempotency_key TEXT UNIQUE,
+        import_mode TEXT NOT NULL CHECK(import_mode IN ('create', 'update')),
+        error_policy TEXT NOT NULL CHECK(error_policy IN ('reject_all', 'valid_only')),
+        actor_staff_id INTEGER REFERENCES staff(id) ON DELETE SET NULL,
+        actor_username TEXT,
+        total_rows INTEGER NOT NULL DEFAULT 0,
+        valid_count INTEGER NOT NULL DEFAULT 0,
+        imported_count INTEGER NOT NULL DEFAULT 0,
+        updated_count INTEGER NOT NULL DEFAULT 0,
+        skipped_count INTEGER NOT NULL DEFAULT 0,
+        duplicate_count INTEGER NOT NULL DEFAULT 0,
+        invalid_count INTEGER NOT NULL DEFAULT 0,
+        summary_json TEXT,
+        created_at TEXT DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_staff_import_batches_created ON staff_import_batches(created_at DESC);
+    `);
+    verifiedStaffBatchDbs.add(targetDb);
+  } catch {
+    // Non-fatal if schema is in flux
   }
 }
 

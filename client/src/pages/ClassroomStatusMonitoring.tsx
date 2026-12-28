@@ -20,7 +20,6 @@ import {
 } from 'lucide-react';
 import {
   Paper,
-  Badge,
   Button,
   Group,
   Text,
@@ -760,22 +759,11 @@ export const ClassroomStatusMonitoring: React.FC<Props> = ({ user, onNavigate })
                       {section.gradeRange && <span className="csm-sec-badge">Grades {section.gradeRange}</span>}
                     </h2>
                   </div>
-                  <div className="csm-section-stats">
-                    {isNonOperationalView ? (
-                      <Badge color={context?.state === 'exam_day' ? 'indigo' : 'gray'} variant="light" size="sm">
-                        {context?.state === 'exam_day'
-                          ? 'Exam Day · Status Tracking Paused'
-                          : context?.state === 'holiday'
-                            ? 'Holiday · No Teaching Periods'
-                            : context?.state === 'weekend'
-                              ? 'Weekend · No Classes'
-                              : `School Ended · ${sectionTotal} Classrooms Dismissed`}
-                      </Badge>
-                    ) : (
-                      <Badge color="blue" variant="light" size="sm">
-                        {sectionTeaching} of {sectionTotal} Classrooms Teaching
-                      </Badge>
-                    )}
+                  <div
+                    className="csm-section-stats"
+                    title={`${sectionTeaching} of ${sectionTotal} classrooms teaching`}
+                  >
+                    {sectionTeaching}/{sectionTotal}
                   </div>
                 </div>
 

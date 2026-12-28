@@ -744,13 +744,14 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
                                 {c.class_teacher_name ? c.class_teacher_name.replace(/^DEMO ONLY:\s*/i, '').replace(/\s*\(Synthetic Teacher\)/i, '').trim() : 'Unassigned'}
                               </td>
                               <td>
-                                <Badge
-                                  color={isSubmitted ? 'green' : 'yellow'}
-                                  variant="light"
+                                <Text
+                                  component="span"
                                   size="sm"
+                                  fw={600}
+                                  c={isSubmitted ? 'var(--present, #059669)' : 'var(--late, #d97706)'}
                                 >
                                   {isSubmitted ? 'Submitted' : c.session_status === 'draft' ? 'Draft' : 'Pending'}
-                                </Badge>
+                                </Text>
                                 {c.needs_review_count > 0 && (
                                   <Badge color="violet" variant="light" size="sm" ml={6}>
                                     {c.needs_review_count} needs review
@@ -811,9 +812,14 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
                               </div>
                               <div className="reports-mobile-card-sub">{teacherName}</div>
                             </div>
-                            <Badge color={isSubmitted ? 'green' : 'yellow'} variant="light" size="sm">
+                            <Text
+                              component="span"
+                              size="xs"
+                              fw={600}
+                              c={isSubmitted ? 'var(--present, #059669)' : 'var(--late, #d97706)'}
+                            >
                               {isSubmitted ? 'Submitted' : c.session_status === 'draft' ? 'Draft' : 'Pending'}
-                            </Badge>
+                            </Text>
                           </div>
 
                           <div className="reports-mobile-metrics-row">
@@ -850,9 +856,14 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
                       Guardian telephone numbers for immediate school administrative verification
                     </p>
                   </div>
-                  <Badge color="red" variant="filled" size="md">
+                  <Text
+                    component="span"
+                    size="sm"
+                    fw={700}
+                    style={{ color: 'var(--absent, #dc2626)' }}
+                  >
                     {filteredAbsentStudents.length} Absentees
-                  </Badge>
+                  </Text>
                 </div>
 
                 <div className="reports-desktop-table table-responsive">
@@ -1081,36 +1092,29 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
                         </td>
                         {monthlyData.sessions?.map((sess: any) => {
                           const status = studentRecords[sess.date];
-                          let letter = '-';
-                          let badgeColor = 'gray';
-
-                          if (status === 'present') {
-                            letter = 'P';
-                            badgeColor = 'green';
-                          } else if (status === 'absent') {
-                            letter = 'A';
-                            badgeColor = 'red';
-                          } else if (status === 'late') {
-                            letter = 'L';
-                            badgeColor = 'yellow';
-                          } else if (status === 'excused') {
-                            letter = 'E';
-                            badgeColor = 'blue';
-                          } else if (status === 'needs_review') {
-                            letter = 'R';
-                            badgeColor = 'violet';
-                          }
+                          const markConfig =
+                            status === 'present'
+                              ? { letter: 'P', color: 'var(--present, #059669)' }
+                              : status === 'absent'
+                                ? { letter: 'A', color: 'var(--absent, #dc2626)' }
+                                : status === 'late'
+                                  ? { letter: 'L', color: 'var(--late, #d97706)' }
+                                  : status === 'excused'
+                                    ? { letter: 'E', color: 'var(--primary, #2563eb)' }
+                                    : status === 'needs_review'
+                                      ? { letter: 'R', color: '#7c3aed' }
+                                      : { letter: '-', color: 'var(--text-muted, #94a3b8)' };
 
                           return (
                             <td key={sess.id} style={{ textAlign: 'center', padding: '0.4rem 0.2rem' }}>
-                              <Badge
-                                color={badgeColor}
-                                variant={status ? 'filled' : 'light'}
+                              <Text
+                                component="span"
                                 size="xs"
-                                style={{ minWidth: 26, padding: '0 4px' }}
+                                fw={700}
+                                style={{ color: markConfig.color, display: 'inline-block', minWidth: 20 }}
                               >
-                                {letter}
-                              </Badge>
+                                {markConfig.letter}
+                              </Text>
                             </td>
                           );
                         })}

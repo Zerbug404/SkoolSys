@@ -479,21 +479,21 @@
 
 /* Header Section: Structured Title & Compact Metric Cards */
 .att-contrib-header {
-  padding: 1.25rem 1.75rem;
+  padding: 1.15rem 1.5rem;
   border-bottom: 1px solid var(--dossier-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 1.25rem;
+  gap: 1rem 1.5rem;
   background: var(--dossier-card-bg);
 }
 
 .att-contrib-header-left {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  min-width: 240px;
+  gap: 0.2rem;
+  flex: 1 1 260px;
 }
 
 .att-contrib-title {
@@ -515,20 +515,23 @@
 
 /* Compact modern KPI metric cards */
 .att-contrib-header-stats {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(115px, 1fr) minmax(115px, 1fr) minmax(200px, 1.5fr);
   align-items: stretch;
   gap: 0.75rem;
-  flex-wrap: wrap;
+  flex: 1 1 460px;
+  width: 100%;
 }
 
 .att-contrib-kpi-chip {
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  padding: 0.5rem 0.85rem;
+  justify-content: space-between;
+  padding: 0.65rem 0.9rem;
   border-radius: 8px;
   border: 1px solid var(--dossier-border);
-  min-width: 105px;
+  min-width: 0;
+  gap: 0.3rem;
   transition: transform 0.12s ease;
 }
 
@@ -549,15 +552,13 @@
 .att-contrib-kpi-chip.rate {
   background: var(--dossier-subtle-bg, #f8fafc);
   border-color: var(--dossier-border, #e2e8f0);
-  min-width: 140px;
 }
 
 .att-contrib-kpi-label-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.35rem;
-  margin-bottom: 0.15rem;
+  gap: 0.5rem;
 }
 
 .att-contrib-kpi-label {
@@ -566,6 +567,13 @@
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.att-contrib-kpi-standing {
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .att-contrib-kpi-chip.present .att-contrib-kpi-label {
@@ -579,7 +587,7 @@
 .att-contrib-kpi-val-row {
   display: flex;
   align-items: baseline;
-  gap: 0.35rem;
+  gap: 0.4rem;
 }
 
 .att-contrib-kpi-number {
@@ -587,6 +595,7 @@
   font-size: 1.35rem;
   font-weight: 800;
   line-height: 1;
+  font-variant-numeric: tabular-nums;
 }
 
 .att-contrib-kpi-chip.present .att-contrib-kpi-number {
@@ -602,9 +611,10 @@
 }
 
 .att-contrib-kpi-sub {
-  font-size: 0.725rem;
+  font-size: 0.75rem;
   color: var(--text-muted);
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Heatmap Body & Canvas */
@@ -933,6 +943,19 @@
 
   .dossier-action-group .btn {
     flex: 1 1 auto;
+  }
+
+  .att-contrib-header {
+    padding: 0.9rem 1rem;
+  }
+
+  .att-contrib-header-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem;
+  }
+
+  .att-contrib-kpi-chip.rate {
+    grid-column: 1 / -1;
   }
 }
 

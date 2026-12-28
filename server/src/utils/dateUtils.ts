@@ -46,3 +46,12 @@ export function isValidCivilDate(dateStr: string): boolean {
   const maxDays = daysInMonth[month - 1];
   return day >= 1 && day <= maxDays;
 }
+
+/**
+ * Adds a signed number of days to an ISO civil date string 'YYYY-MM-DD'.
+ */
+export function addDaysToCivilDate(dateStr: string, offsetDays: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + offsetDays));
+  return dt.toISOString().slice(0, 10);
+}

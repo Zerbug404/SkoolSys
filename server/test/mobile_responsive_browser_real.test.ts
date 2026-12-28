@@ -256,10 +256,11 @@ describe('Browser E2E: Mobile & Tablet Responsiveness (Sectional Head & Teacher 
       await page.getByRole('radio').first().click();
       await page.getByRole('button', { name: 'Confirm Absent' }).click();
 
-      // Advance to Summary (if only 1 student in testClassA, goes to summary automatically; otherwise step)
+      // Verify Next button remains rendered at bottom even on final student, and Summary moved to top header
       const summaryVisible = await page.locator('.msa-summary-card').isVisible().catch(() => false);
       if (!summaryVisible) {
-        await page.locator('.msa-step-btn--next').click();
+        await page.locator('.msa-step-btn--next').waitFor({ state: 'visible' });
+        await page.locator('.msa-tool-btn--summary').click();
         await page.locator('.msa-summary-card').waitFor({ state: 'visible' });
       }
       await assertNoHorizontalOverflow(page, 'Teacher Roll-Call Summary 360x740');

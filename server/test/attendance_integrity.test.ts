@@ -11,6 +11,7 @@ import {
   AttendanceServiceError
 } from '../src/services/attendanceService.js';
 import { validateAttendancePayload } from '../src/validation/attendanceValidation.js';
+import { getColomboCivilDate, addDaysToCivilDate } from '../src/utils/dateUtils.js';
 
 describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-001 - ATT-022)', () => {
   let fixture: TestFixtureData;
@@ -60,7 +61,7 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
 
   // ATT-002: Cross-class student injection blocked with 422
   it('ATT-002: blocks cross-class student injection with 422 FOREIGN_STUDENT_ENROLMENT', () => {
-    const date = '2026-03-02';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
 
     const payload = {
@@ -92,7 +93,7 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
 
   // ATT-003: Zero-write transactional rollback on single invalid record
   it('ATT-003: guarantees zero-write rollback when a submission contains an invalid foreign student', () => {
-    const date = '2026-03-03';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
 
     const payload = {
@@ -126,7 +127,7 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
 
   // ATT-004: In-transaction account status revalidation
   it('ATT-004: revalidates active account inside transaction and rejects deactivated users with 401', () => {
-    const date = '2026-03-04';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
 
     const payload = {
@@ -155,7 +156,7 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
 
   // ATT-005: In-transaction class teacher permission revalidation
   it('ATT-005: revalidates class teacher authorization inside transaction and rejects unassigned teacher with 403', () => {
-    const date = '2026-03-05';
+    const date = getColomboCivilDate();
     // Class Teacher is assigned to Class A, NOT Class B
     const fp = getValidFingerprint(fixture.testClassB.id, 1, date);
 
@@ -214,7 +215,7 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
 
   // ATT-007: Server-calculated roster fingerprint mismatch detection
   it('ATT-007: rejects stale client roster fingerprint with 409 ROSTER_FINGERPRINT_MISMATCH', () => {
-    const date = '2026-03-06';
+    const date = getColomboCivilDate();
     const staleFp = 'sha256:0000000000000000000000000000000000000000000000000000000000000000';
 
     const payload = {
@@ -243,7 +244,7 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
 
   // ATT-008: Idempotency replay with exact same mutation ID and payload
   it('ATT-008: replays identical mutation ID and payload idempotently without duplicating session or revision', () => {
-    const date = '2026-03-07';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
     const mutationId = crypto.randomUUID();
 
@@ -275,7 +276,7 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
 
   // ATT-008B (PR-004S): Idempotent replay succeeds even after subsequent student enrollment changes roster fingerprint
   it('ATT-008B (PR-004S): replays committed mutation idempotently even after subsequent student enrollment changes roster fingerprint', () => {
-    const date = '2026-03-07';
+    const date = getColomboCivilDate();
     const oldFp = getValidFingerprint(fixture.testClassA.id, 1, date);
     const mutationId = crypto.randomUUID();
 
@@ -338,7 +339,7 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
 
   // ATT-009: Idempotency key reuse with differing payload rejected with 409
   it('ATT-009: rejects mutation ID reuse with altered payload with 409 IDEMPOTENCY_KEY_REUSE', () => {
-    const date = '2026-03-08';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
     const mutationId = crypto.randomUUID();
 
@@ -376,7 +377,7 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
 
   // ATT-010: Idempotency key replay by different user rejected with 403
   it('ATT-010: rejects mutation replay under a different user with 403 ACTOR_IDEMPOTENCY_MISMATCH', () => {
-    const date = '2026-03-09';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
     const mutationId = crypto.randomUUID();
 
@@ -409,7 +410,7 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
 
   // ATT-011: First session write requires baseRevision = 0
   it('ATT-011: requires baseRevision = 0 for initial session creation', () => {
-    const date = '2026-03-10';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
 
     const payload = {
@@ -438,7 +439,7 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
 
   // ATT-012: Concurrency revision mismatch rejected with 409
   it('ATT-012: rejects updates where baseRevision does not match server revision with 409', () => {
-    const date = '2026-03-11';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
 
     // Create session at revision 1
@@ -478,7 +479,7 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
 
   // ATT-013: Revision increments monotonically on successive updates
   it('ATT-013: increments revision monotonically from 1 to 2 to 3 on successful updates', () => {
-    const date = '2026-03-12';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
 
     const res1 = processAttendanceSubmission(db, fixture.classTeacher, {
@@ -520,7 +521,7 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
 
   // ATT-014: Submitted finalized register cannot be downgraded to draft
   it('ATT-014: rejects downgrading a submitted register to draft with 422 CANNOT_REVERT_SUBMITTED_TO_DRAFT', () => {
-    const date = '2026-03-13';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
 
     processAttendanceSubmission(db, fixture.classTeacher, {
@@ -566,7 +567,7 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
     const stu2Id = Number(stu2Res.lastInsertRowid);
     db.prepare('INSERT INTO enrollments (student_id, class_id, academic_year_id, status) VALUES (?, ?, 1, ?)').run(stu2Id, fixture.testClassA.id, 'enrolled');
 
-    const date = '2026-03-14';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
 
     // Only 1 record provided out of 2 enrolled students
@@ -602,7 +603,7 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
     const stu2Id = Number(stu2Res.lastInsertRowid);
     db.prepare('INSERT INTO enrollments (student_id, class_id, academic_year_id, status) VALUES (?, ?, 1, ?)').run(stu2Id, fixture.testClassA.id, 'enrolled');
 
-    const date = '2026-03-15';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
 
     // Only provide studentA in draft
@@ -625,7 +626,7 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
   // ATT-017: Snapshot reconciliation guard preserves historical attendance records of transferred pupils
   it('ATT-017: preserves historical records of transferred pupils during snapshot reconciliation', () => {
     // 1. Student A is recorded present on 2026-03-16
-    const date = '2026-03-16';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
 
     processAttendanceSubmission(db, fixture.classTeacher, {
@@ -675,7 +676,7 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
 
   // ATT-018: In-transaction fail-closed audit logging
   it('ATT-018: writes fail-closed audit log inside the attendance transaction', () => {
-    const date = '2026-03-17';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
 
     processAttendanceSubmission(db, fixture.classTeacher, {
@@ -701,7 +702,7 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
 
   // ATT-019: GET /session returns server fingerprint and current revision
   it('ATT-019: getAttendanceSessionWithRoster returns current server fingerprint and revision', () => {
-    const date = '2026-03-18';
+    const date = getColomboCivilDate();
     const sessionData = getAttendanceSessionWithRoster(db, fixture.classTeacher, fixture.testClassA.id, date);
 
     assert.strictEqual(sessionData.session, null);
@@ -713,7 +714,7 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
 
   // ATT-020: GET /session preserves historical transferred pupils
   it('ATT-020: getAttendanceSessionWithRoster includes historical transferred students who have existing records', () => {
-    const date = '2026-03-19';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
 
     processAttendanceSubmission(db, fixture.classTeacher, {
@@ -738,7 +739,7 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
 
   // ATT-021: Daily attendance report reflects active enrollments and session status accurately
   it('ATT-021: accurately aggregates class attendance in daily report', () => {
-    const date = '2026-03-20';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
 
     processAttendanceSubmission(db, fixture.classTeacher, {
@@ -774,10 +775,11 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
 
   // ATT-022: Monthly attendance grid report shows attendance statuses across dates
   it('ATT-022: provides monthly attendance records per enrolled student', () => {
+  // ATT-007 through ATT-021 single-date tests use today
     const dates = ['2026-03-21', '2026-03-22'];
     for (const d of dates) {
       const fp = getValidFingerprint(fixture.testClassA.id, 1, d);
-      processAttendanceSubmission(db, fixture.classTeacher, {
+      processAttendanceSubmission(db, fixture.adminUser, {
         classId: fixture.testClassA.id,
         date: d,
         mode: 'submitted',
@@ -800,5 +802,51 @@ describe('PR-004 Stage 3: Attendance Integrity & Atomic Submission Tests (ATT-00
     assert.strictEqual(records.length, 2);
     assert.strictEqual(records[0].date, '2026-03-21');
     assert.strictEqual(records[1].date, '2026-03-22');
+  });
+
+  // ATT-023: Teachers cannot record or modify attendance for past dates; Admins can
+  it('ATT-023: blocks non-admin Teachers from taking or updating past-date attendance with 403 PAST_ATTENDANCE_FORBIDDEN while allowing Admins', () => {
+    const yesterday = addDaysToCivilDate(getColomboCivilDate(), -1);
+    const fp = getValidFingerprint(fixture.testClassA.id, 1, yesterday);
+    const sessionsBefore = (db.prepare('SELECT COUNT(*) as cnt FROM attendance_sessions').get() as { cnt: number }).cnt;
+
+    for (const mode of ['draft', 'submitted'] as const) {
+      assert.throws(
+        () => {
+          processAttendanceSubmission(db, fixture.classTeacher, {
+            classId: fixture.testClassA.id,
+            date: yesterday,
+            mode,
+            baseRevision: 0,
+            clientMutationId: crypto.randomUUID(),
+            rosterFingerprint: fp,
+            notes: 'Teacher backfill attempt',
+            records: [{ student_id: fixture.studentA.id, status: 'present', remarks: null }]
+          });
+        },
+        (err: any) => {
+          assert(err instanceof AttendanceServiceError);
+          assert.strictEqual(err.problemDetails.status, 403);
+          assert.strictEqual(err.problemDetails.code, 'PAST_ATTENDANCE_FORBIDDEN');
+          return true;
+        }
+      );
+    }
+
+    const sessionsAfterTeacher = (db.prepare('SELECT COUNT(*) as cnt FROM attendance_sessions').get() as { cnt: number }).cnt;
+    assert.strictEqual(sessionsAfterTeacher, sessionsBefore, 'Zero sessions created on teacher past-date attempt');
+
+    // Admin / Principal retains past-date correction access
+    const adminRes = processAttendanceSubmission(db, fixture.adminUser, {
+      classId: fixture.testClassA.id,
+      date: yesterday,
+      mode: 'submitted',
+      baseRevision: 0,
+      clientMutationId: crypto.randomUUID(),
+      rosterFingerprint: fp,
+      notes: 'Admin historical correction',
+      records: [{ student_id: fixture.studentA.id, status: 'present', remarks: null }]
+    });
+    assert.strictEqual(adminRes.status, 'applied');
   });
 });

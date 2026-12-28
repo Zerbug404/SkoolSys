@@ -10,6 +10,7 @@ import {
 } from '../src/services/attendanceService.js';
 import { buildStudentDiffList, readAttendanceConflict, resolveAttendanceChoices } from '../../client/src/utils/conflictDiffUtils.ts';
 import { isMutationExpired } from '../../client/src/api/offlineQueue.ts';
+import { getColomboCivilDate } from '../src/utils/dateUtils.js';
 
 describe('PR-004R/S: Conflict Diff Calculation, Error Classification & Expiry Tests', () => {
   it('C01: mixed choices preserve remarks from their chosen side and reject an incomplete server register', () => {
@@ -575,6 +576,7 @@ describe('PR-004R/S: Conflict Diff Calculation, Error Classification & Expiry Te
 
       const yearRow = db.prepare('SELECT id FROM academic_years LIMIT 1').get() as { id: number };
       const academicYearId = yearRow.id;
+      const todayStr = getColomboCivilDate();
       const enrolledA = db.prepare(`
         SELECT s.id, s.admission_no, s.status as student_status
         FROM enrollments e
@@ -582,12 +584,12 @@ describe('PR-004R/S: Conflict Diff Calculation, Error Classification & Expiry Te
         WHERE e.class_id = ? AND e.academic_year_id = ? AND e.status = 'enrolled' AND s.status = 'Active'
         ORDER BY s.id ASC
       `).all(fixture.testClassA.id, academicYearId) as Array<{ id: number; admission_no: string; student_status: string }>;
-      const validFingerprint = computeServerRosterFingerprint(fixture.testClassA.id, academicYearId, '2026-05-18', enrolledA);
+      const validFingerprint = computeServerRosterFingerprint(fixture.testClassA.id, academicYearId, todayStr, enrolledA);
 
       // Foreign student injection (Student B belongs to Class B, not Class A)
       const invalidPayload = {
         classId: fixture.testClassA.id,
-        date: '2026-05-18',
+        date: todayStr,
         mode: 'submitted' as const,
         baseRevision: 0,
         clientMutationId: 'c5555555-5555-4555-8555-555555555555',

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { setupIsolatedTestDb, teardownIsolatedTestDb, TestFixtureData } from './helpers/testDb.js';
 import { startTestServer, TestServerInstance } from './helpers/testServer.js';
 import { db, closeDatabase } from '../src/db/database.js';
+import { getColomboCivilDate, addDaysToCivilDate } from '../src/utils/dateUtils.js';
 
 describe('PR-003: Record-Level Permissions & Scoped Authorization Tests', () => {
   let fixtures: TestFixtureData;
@@ -208,11 +209,13 @@ describe('PR-003: Record-Level Permissions & Scoped Authorization Tests', () => 
       assert.ok(data.error.includes('Access denied'));
     });
 
-    it('class teacher can submit daily attendance for assigned Class A (200)', async () => {
-      const sessRes = await server.request(`/api/attendance/session?classId=${fixtures.testClassA.id}&date=2026-10-18`, {
+    it('class teacher can submit daily attendance for assigned Class A on today (200)', async () => {
+      const todayDate = getColomboCivilDate();
+      const sessRes = await server.request(`/api/attendance/session?classId=${fixtures.testClassA.id}&date=${todayDate}`, {
         headers: { Authorization: `Bearer ${classTeacherToken}` }
       });
       const sessData = await sessRes.json();
+      assert.equal(sessData.canManageAttendance, true);
 
       const res = await server.request('/api/attendance/session', {
         method: 'POST',
@@ -222,7 +225,7 @@ describe('PR-003: Record-Level Permissions & Scoped Authorization Tests', () => 
         },
         body: JSON.stringify({
           classId: fixtures.testClassA.id,
-          date: '2026-10-18',
+          date: todayDate,
           mode: 'submitted',
           baseRevision: sessData.serverRevision || 0,
           clientMutationId: '00000000-0000-4000-8000-000000000099',
@@ -235,6 +238,37 @@ describe('PR-003: Record-Level Permissions & Scoped Authorization Tests', () => 
       assert.equal(res.status, 200);
       const data = await res.json();
       assert.equal(data.success, true);
+    });
+
+    it('class teacher cannot submit past-date attendance for assigned Class A (403 PAST_ATTENDANCE_FORBIDDEN)', async () => {
+      const pastDate = addDaysToCivilDate(getColomboCivilDate(), -1);
+      const sessRes = await server.request(`/api/attendance/session?classId=${fixtures.testClassA.id}&date=${pastDate}`, {
+        headers: { Authorization: `Bearer ${classTeacherToken}` }
+      });
+      const sessData = await sessRes.json();
+      assert.equal(sessData.canManageAttendance, false);
+      assert.equal(sessData.isPastDateLocked, true);
+
+      const res = await server.request('/api/attendance/session', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${classTeacherToken}`
+        },
+        body: JSON.stringify({
+          classId: fixtures.testClassA.id,
+          date: pastDate,
+          mode: 'submitted',
+          baseRevision: sessData.serverRevision || 0,
+          clientMutationId: '00000000-0000-4000-8000-000000000100',
+          rosterFingerprint: sessData.rosterFingerprint,
+          notes: null,
+          records: [{ student_id: fixtures.studentA.id, status: 'present', remarks: null }]
+        })
+      });
+
+      assert.equal(res.status, 403);
+      assert.equal((await res.json()).code, 'PAST_ATTENDANCE_FORBIDDEN');
     });
 
     it('class teacher cannot submit daily attendance for unassigned Class B (403)', async () => {

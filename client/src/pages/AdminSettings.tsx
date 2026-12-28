@@ -15,7 +15,12 @@ import {
   School,
   ChevronRight,
   ChevronDown,
-  Save
+  Save,
+  ShieldCheck,
+  HardDrive,
+  FolderSync,
+  RefreshCw,
+  CheckCircle2
 } from 'lucide-react';
 import {
   Modal,
@@ -24,7 +29,12 @@ import {
   Button,
   Stack,
   Group,
-  Text
+  Text,
+  Badge,
+  Switch,
+  Progress,
+  Paper,
+  SimpleGrid
 } from '@mantine/core';
 import { useForm, isNotEmpty } from '@mantine/form';
 import { useToast } from '../ui';
@@ -111,6 +121,33 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'sect
 
   // Backup State
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
+  const [managedBackupStatus, setManagedBackupStatus] = useState<any | null>(null);
+  const [backupHistory, setBackupHistory] = useState<any[]>([]);
+  const [historyKindFilter, setHistoryKindFilter] = useState<string>('all');
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<string>('all');
+  const [backupLoading, setBackupLoading] = useState(false);
+  const [backupBusy, setBackupBusy] = useState<string | null>(null);
+  const [policyDraft, setPolicyDraft] = useState<{
+    auto_backup_enabled: boolean;
+    auto_catchup_enabled: boolean;
+    use_school_end_time: boolean;
+    fallback_trigger_time: string;
+    compression_enabled: boolean;
+    retention_daily_count: number;
+    retention_master_count: number;
+    max_storage_mb: number;
+  }>({
+    auto_backup_enabled: true,
+    auto_catchup_enabled: true,
+    use_school_end_time: true,
+    fallback_trigger_time: '13:30',
+    compression_enabled: true,
+    retention_daily_count: 14,
+    retention_master_count: 3,
+    max_storage_mb: 250
+  });
+  const [localFolderHandle, setLocalFolderHandle] = useState<any | null>(null);
+  const [localFolderName, setLocalFolderName] = useState<string | null>(null);
   const [confirmState, setConfirmState] = useState<{
     title: string;
     message: string;
@@ -283,6 +320,217 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'sect
         }
       }
     });
+  };
+
+  const loadBackupManagementData = useCallback(async () => {
+    try {
+      setBackupLoading(true);
+      const [statusRes, historyRes] = await Promise.all([
+        api.getManagedBackupStatus(),
+        api.getManagedBackupHistory({
+          kind: historyKindFilter,
+          status: historyStatusFilter,
+          limit: 50
+        })
+      ]);
+      setManagedBackupStatus(statusRes);
+      setBackupHistory(historyRes?.history || []);
+      if (statusRes?.policy) {
+        const p = statusRes.policy;
+        setPolicyDraft({
+          auto_backup_enabled: Boolean(p.auto_backup_enabled),
+          auto_catchup_enabled: Boolean(p.auto_catchup_enabled),
+          use_school_end_time: Boolean(p.use_school_end_time),
+          fallback_trigger_time: p.fallback_trigger_time || '13:30',
+          compression_enabled: Boolean(p.compression_enabled),
+          retention_daily_count: Number(p.retention_daily_count || 14),
+          retention_master_count: Number(p.retention_master_count || 3),
+          max_storage_mb: Number(p.max_storage_mb || 250)
+        });
+      }
+    } catch (err: any) {
+      console.error('Failed to load managed backup status:', err);
+    } finally {
+      setBackupLoading(false);
+    }
+  }, [historyKindFilter, historyStatusFilter]);
+
+  useEffect(() => {
+    if (activeTab !== 'backup') return;
+    const timer = setTimeout(() => {
+      void loadBackupManagementData();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [activeTab, loadBackupManagementData]);
+
+  const handleRunManagedBackup = async (mode: 'daily' | 'master' | 'daily_and_master') => {
+    try {
+      setBackupBusy(mode);
+      await api.runManagedBackup(mode);
+      await loadBackupManagementData();
+      toast.showSuccess(
+        mode === 'master'
+          ? 'Master Backup updated and verified.'
+          : mode === 'daily_and_master'
+            ? 'Daily & Master Backups created and verified.'
+            : 'Daily Backup created and verified.'
+      );
+    } catch (err: any) {
+      toast.showError(`Backup failed: ${err.message}`);
+    } finally {
+      setBackupBusy(null);
+    }
+  };
+
+  const handleSaveBackupPolicy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      setBackupBusy('policy');
+      await api.updateManagedBackupPolicy(policyDraft);
+      await loadBackupManagementData();
+      toast.showSuccess('Backup & storage retention policy saved.');
+    } catch (err: any) {
+      toast.showError(`Failed to save policy: ${err.message}`);
+    } finally {
+      setBackupBusy(null);
+    }
+  };
+
+  const handlePruneBackupsNow = async () => {
+    try {
+      setBackupBusy('prune');
+      const res = await api.pruneManagedBackups();
+      await loadBackupManagementData();
+      const freedKb = Math.round(Number(res?.freedBytes || 0) / 1024);
+      toast.showSuccess(
+        res?.prunedCount > 0
+          ? `Pruned ${res.prunedCount} old backup(s), freeing ${freedKb} KB.`
+          : 'Storage is already within retention limits.'
+      );
+    } catch (err: any) {
+      toast.showError(`Prune failed: ${err.message}`);
+    } finally {
+      setBackupBusy(null);
+    }
+  };
+
+  const handlePromoteBackupToMaster = async (id: number) => {
+    try {
+      setBackupBusy(`promote-${id}`);
+      await api.promoteBackupToMaster(id);
+      await loadBackupManagementData();
+      toast.showSuccess('Backup promoted to Master Backup.');
+    } catch (err: any) {
+      toast.showError(`Promotion failed: ${err.message}`);
+    } finally {
+      setBackupBusy(null);
+    }
+  };
+
+  const handleDeleteBackupFile = (rec: any) => {
+    setConfirmState({
+      title: 'Delete Backup File from Storage',
+      message: `Remove "${rec.file_name}" from disk? Its audit metadata remains in Backup History as pruned.`,
+      confirmLabel: 'Delete File',
+      confirmColor: 'statusRed',
+      onConfirm: async () => {
+        try {
+          await api.deleteManagedBackupFile(rec.id);
+          await loadBackupManagementData();
+          toast.showSuccess('Backup file deleted to reclaim storage.');
+        } catch (err: any) {
+          toast.showError(`Delete failed: ${err.message}`);
+        }
+      }
+    });
+  };
+
+  const handleDownloadManagedFile = async (rec: any) => {
+    try {
+      setBackupBusy(`dl-${rec.id}`);
+      const { blob, filename } = await api.downloadManagedBackup(rec.id, rec.file_name);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      toast.showSuccess(`Downloaded ${filename}.`);
+    } catch (err: any) {
+      toast.showError(`Download failed: ${err.message}`);
+    } finally {
+      setBackupBusy(null);
+    }
+  };
+
+  const handleSelectLocalFolder = async () => {
+    const picker = (window as any).showDirectoryPicker;
+    if (typeof picker !== 'function') {
+      toast.showError('Local folder sync is supported in Chromium desktop browsers (Chrome/Edge). Use Download for other browsers.');
+      return;
+    }
+    try {
+      const dirHandle = await picker({ mode: 'readwrite' });
+      setLocalFolderHandle(dirHandle);
+      setLocalFolderName(dirHandle.name || 'Selected Folder');
+      toast.showSuccess(`Linked local folder "${dirHandle.name}" for compressed backup sync.`);
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        toast.showError(`Folder access failed: ${err.message}`);
+      }
+    }
+  };
+
+  const handleSyncLatestToLocalFolder = async () => {
+    if (!localFolderHandle) {
+      await handleSelectLocalFolder();
+      return;
+    }
+    const targetRecords = [
+      managedBackupStatus?.dailyStatus?.latestDaily,
+      managedBackupStatus?.dailyStatus?.latestMaster
+    ].filter((r, idx, arr) => r && arr.findIndex((x) => x?.id === r.id) === idx);
+
+    if (targetRecords.length === 0) {
+      toast.showError('Create a Daily or Master backup first before syncing locally.');
+      return;
+    }
+
+    try {
+      setBackupBusy('local-sync');
+      for (const rec of targetRecords) {
+        const { blob, filename } = await api.downloadManagedBackup(rec.id, rec.file_name);
+        const fileHandle = await localFolderHandle.getFileHandle(filename, { create: true });
+        const writable = await fileHandle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+      }
+
+      // Rotate older skoolsys_daily_* files in the chosen local folder to keep local storage small
+      const dailyFiles: string[] = [];
+      for await (const [name, entry] of localFolderHandle.entries()) {
+        if (entry.kind === 'file' && (name.startsWith('skoolsys_daily_') || name.startsWith('skoolsys_catchup_'))) {
+          dailyFiles.push(name);
+        }
+      }
+      dailyFiles.sort().reverse();
+      const maxLocalDaily = Math.max(1, policyDraft.retention_daily_count);
+      let rotated = 0;
+      for (const oldName of dailyFiles.slice(maxLocalDaily)) {
+        await localFolderHandle.removeEntry(oldName);
+        rotated++;
+      }
+
+      toast.showSuccess(
+        `Synced ${targetRecords.length} compressed snapshot(s) to "${localFolderName}"${rotated > 0 ? ` (rotated ${rotated} old local file(s))` : ''}.`
+      );
+    } catch (err: any) {
+      toast.showError(`Local folder sync failed: ${err.message}`);
+    } finally {
+      setBackupBusy(null);
+    }
   };
 
   const handleDownloadBackup = async () => {
@@ -820,6 +1068,402 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'sect
       {/* Tab 3: Backup & Recovery */}
       {activeTab === 'backup' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          {/* Daily & Master Backup Control Center */}
+          <Paper withBorder radius="md" p="lg" bg="var(--bg-surface, #ffffff)">
+            <Group justify="space-between" align="flex-start" wrap="wrap" gap="md" mb="md">
+              <div>
+                <Group gap="xs">
+                  <Database size={20} color="var(--primary, #2563eb)" />
+                  <h3 style={{ margin: 0, fontSize: '1.1rem' }}>Daily & Master SQLite Backup Center</h3>
+                  {managedBackupStatus?.dailyStatus?.todayCovered ? (
+                    <Badge color="green" variant="light" leftSection={<CheckCircle2 size={12} />}>
+                      Today Covered
+                    </Badge>
+                  ) : (
+                    <Badge color="yellow" variant="light">
+                      Today Pending
+                    </Badge>
+                  )}
+                </Group>
+                <Text size="xs" c="dimmed" mt={4}>
+                  Verified point-in-time SQLite snapshots (VACUUM INTO + integrity &amp; foreign-key check), compressed with gzip to minimize disk usage.
+                  {managedBackupStatus?.schedule?.schoolEndTime && (
+                    <> Daily school end: <strong>{managedBackupStatus.schedule.schoolEndTime}</strong> ({managedBackupStatus.schedule.reason}).</>
+                  )}
+                </Text>
+              </div>
+
+              <Group gap="xs" wrap="wrap">
+                <Button
+                  size="xs"
+                  variant="light"
+                  leftSection={<RefreshCw size={13} />}
+                  loading={backupLoading}
+                  onClick={() => void loadBackupManagementData()}
+                >
+                  Refresh
+                </Button>
+                <Button
+                  size="xs"
+                  color="refinedBlue"
+                  leftSection={<Database size={13} />}
+                  loading={backupBusy === 'daily'}
+                  disabled={Boolean(backupBusy)}
+                  onClick={() => void handleRunManagedBackup('daily')}
+                >
+                  Run Daily Backup
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  color="teal"
+                  leftSection={<ShieldCheck size={13} />}
+                  loading={backupBusy === 'master'}
+                  disabled={Boolean(backupBusy)}
+                  onClick={() => void handleRunManagedBackup('master')}
+                >
+                  Update Master Backup
+                </Button>
+                <Button
+                  size="xs"
+                  variant="filled"
+                  color="teal"
+                  leftSection={<CheckCircle2 size={13} />}
+                  loading={backupBusy === 'daily_and_master'}
+                  disabled={Boolean(backupBusy)}
+                  onClick={() => void handleRunManagedBackup('daily_and_master')}
+                >
+                  Update Daily + Master
+                </Button>
+              </Group>
+            </Group>
+
+            {/* Storage & Compression Summary */}
+            <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="md" mb="md">
+              <Paper withBorder p="sm" radius="sm">
+                <Text size="xs" fw={700} c="dimmed" tt="uppercase">Latest Daily / Catch-Up</Text>
+                <Text size="sm" fw={700} mt={4}>
+                  {managedBackupStatus?.dailyStatus?.latestDaily
+                    ? `${managedBackupStatus.dailyStatus.latestDaily.target_date} (${managedBackupStatus.dailyStatus.latestDaily.backup_kind})`
+                    : 'None yet'}
+                </Text>
+                <Text size="xs" c="dimmed">
+                  {managedBackupStatus?.dailyStatus?.latestDaily
+                    ? `${Math.max(1, Math.round((managedBackupStatus.dailyStatus.latestDaily.compressed_bytes || 0) / 1024))} KB compressed`
+                    : 'Run daily backup or wait for school end'}
+                </Text>
+              </Paper>
+
+              <Paper withBorder p="sm" radius="sm">
+                <Text size="xs" fw={700} c="dimmed" tt="uppercase">Active Master Backup</Text>
+                <Text size="sm" fw={700} mt={4}>
+                  {managedBackupStatus?.dailyStatus?.latestMaster
+                    ? managedBackupStatus.dailyStatus.latestMaster.target_date
+                    : 'Not created'}
+                </Text>
+                <Text size="xs" c="dimmed">
+                  {managedBackupStatus?.dailyStatus?.latestMaster
+                    ? `${Math.max(1, Math.round((managedBackupStatus.dailyStatus.latestMaster.compressed_bytes || 0) / 1024))} KB (Pinned)`
+                    : 'Protected from auto-pruning'}
+                </Text>
+              </Paper>
+
+              <Paper withBorder p="sm" radius="sm">
+                <Group justify="space-between" align="center">
+                  <Text size="xs" fw={700} c="dimmed" tt="uppercase">Managed Storage Quota</Text>
+                  <Badge size="xs" variant="light" color="blue">
+                    {managedBackupStatus?.storage?.compressionSavingsPercent ?? 0}% saved
+                  </Badge>
+                </Group>
+                <Text size="sm" fw={700} mt={4}>
+                  {((managedBackupStatus?.storage?.usedBytes || 0) / (1024 * 1024)).toFixed(2)} MB / {managedBackupStatus?.storage?.maxStorageMb || policyDraft.max_storage_mb} MB
+                </Text>
+                <Progress
+                  value={managedBackupStatus?.storage?.usagePercent || 0}
+                  color={(managedBackupStatus?.storage?.usagePercent || 0) >= 85 ? 'red' : 'blue'}
+                  size="sm"
+                  mt={6}
+                />
+              </Paper>
+            </SimpleGrid>
+
+            {/* Local PC Folder Sync Bar */}
+            <Paper withBorder p="sm" radius="sm" bg="var(--bg-subtle, #f8fafc)">
+              <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+                <Group gap="xs">
+                  <FolderSync size={16} color="var(--primary, #2563eb)" />
+                  <div>
+                    <Text size="xs" fw={700}>Local PC Folder Sync &amp; Rotation</Text>
+                    <Text size="xs" c="dimmed">
+                      {localFolderName
+                        ? `Linked folder: "${localFolderName}" — writes compressed .db.gz files and rotates old daily copies automatically.`
+                        : 'Link a folder on your local PC (Chrome/Edge) to save compressed snapshots and prevent local disk bloat.'}
+                    </Text>
+                  </div>
+                </Group>
+                <Group gap="xs">
+                  <Button size="xs" variant="outline" onClick={() => void handleSelectLocalFolder()}>
+                    {localFolderName ? 'Change Folder' : 'Choose Local Folder'}
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="light"
+                    color="refinedBlue"
+                    loading={backupBusy === 'local-sync'}
+                    onClick={() => void handleSyncLatestToLocalFolder()}
+                  >
+                    Sync Latest to PC
+                  </Button>
+                </Group>
+              </Group>
+            </Paper>
+          </Paper>
+
+          {/* Retention & Automation Policy Form */}
+          <Paper withBorder radius="md" p="lg" bg="var(--bg-surface, #ffffff)">
+            <form onSubmit={(e) => void handleSaveBackupPolicy(e)}>
+              <Group justify="space-between" align="center" mb="md" wrap="wrap" gap="sm">
+                <div>
+                  <Group gap="xs">
+                    <HardDrive size={18} color="var(--primary, #2563eb)" />
+                    <h3 style={{ margin: 0, fontSize: '1rem' }}>Automation &amp; Storage Retention Policy</h3>
+                  </Group>
+                  <Text size="xs" c="dimmed">
+                    Configure end-of-day scheduling, automatic missed-day catch-up, gzip compression, and pruning limits.
+                  </Text>
+                </div>
+                <Group gap="xs">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="light"
+                    color="orange"
+                    loading={backupBusy === 'prune'}
+                    disabled={Boolean(backupBusy)}
+                    onClick={() => void handlePruneBackupsNow()}
+                  >
+                    Reclaim Space Now
+                  </Button>
+                  <Button type="submit" size="xs" leftSection={<Save size={13} />} loading={backupBusy === 'policy'}>
+                    Save Policy
+                  </Button>
+                </Group>
+              </Group>
+
+              <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="md">
+                <Switch
+                  label="Auto Daily Backup at School End"
+                  checked={policyDraft.auto_backup_enabled}
+                  onChange={(e) => setPolicyDraft((p) => ({ ...p, auto_backup_enabled: e.currentTarget.checked }))}
+                />
+                <Switch
+                  label="Auto Catch-Up Missed School Days"
+                  checked={policyDraft.auto_catchup_enabled}
+                  onChange={(e) => setPolicyDraft((p) => ({ ...p, auto_catchup_enabled: e.currentTarget.checked }))}
+                />
+                <Switch
+                  label="Use Timetable End Time"
+                  checked={policyDraft.use_school_end_time}
+                  onChange={(e) => setPolicyDraft((p) => ({ ...p, use_school_end_time: e.currentTarget.checked }))}
+                />
+                <Switch
+                  label="Gzip Compression (.db.gz)"
+                  checked={policyDraft.compression_enabled}
+                  onChange={(e) => setPolicyDraft((p) => ({ ...p, compression_enabled: e.currentTarget.checked }))}
+                />
+              </SimpleGrid>
+
+              <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="md" mt="md">
+                <TextInput
+                  label="Fallback School End Time"
+                  type="time"
+                  size="xs"
+                  value={policyDraft.fallback_trigger_time}
+                  onChange={(e) => setPolicyDraft((p) => ({ ...p, fallback_trigger_time: e.target.value }))}
+                />
+                <TextInput
+                  label="Keep Daily Backups (1–90)"
+                  type="number"
+                  size="xs"
+                  min={1}
+                  max={90}
+                  value={String(policyDraft.retention_daily_count)}
+                  onChange={(e) =>
+                    setPolicyDraft((p) => ({ ...p, retention_daily_count: Number(e.target.value || 1) }))
+                  }
+                />
+                <TextInput
+                  label="Keep Master Backups (1–20)"
+                  type="number"
+                  size="xs"
+                  min={1}
+                  max={20}
+                  value={String(policyDraft.retention_master_count)}
+                  onChange={(e) =>
+                    setPolicyDraft((p) => ({ ...p, retention_master_count: Number(e.target.value || 1) }))
+                  }
+                />
+                <TextInput
+                  label="Max Storage Cap (MB)"
+                  type="number"
+                  size="xs"
+                  min={20}
+                  max={10240}
+                  value={String(policyDraft.max_storage_mb)}
+                  onChange={(e) =>
+                    setPolicyDraft((p) => ({ ...p, max_storage_mb: Number(e.target.value || 20) }))
+                  }
+                />
+              </SimpleGrid>
+            </form>
+          </Paper>
+
+          {/* Backup History Table */}
+          <Paper withBorder radius="md" p="lg" bg="var(--bg-surface, #ffffff)">
+            <Group justify="space-between" align="center" mb="md" wrap="wrap" gap="sm">
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1rem' }}>Backup History</h3>
+                <Text size="xs" c="dimmed">
+                  Complete ledger of daily, catch-up, and master snapshots including covered dates and pruned files.
+                </Text>
+              </div>
+              <Group gap="xs">
+                <select
+                  className="form-select"
+                  style={{ height: 32, fontSize: '0.8rem' }}
+                  value={historyKindFilter}
+                  onChange={(e) => setHistoryKindFilter(e.target.value)}
+                  aria-label="Filter backup kind"
+                >
+                  <option value="all">All Types</option>
+                  <option value="daily">Daily</option>
+                  <option value="master">Master</option>
+                  <option value="catchup">Catch-Up</option>
+                </select>
+                <select
+                  className="form-select"
+                  style={{ height: 32, fontSize: '0.8rem' }}
+                  value={historyStatusFilter}
+                  onChange={(e) => setHistoryStatusFilter(e.target.value)}
+                  aria-label="Filter backup status"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="completed">Active</option>
+                  <option value="pruned">Pruned</option>
+                  <option value="failed">Failed</option>
+                </select>
+              </Group>
+            </Group>
+
+            <div className="table-responsive">
+              <table className="data-table" style={{ fontSize: '0.8rem' }}>
+                <thead>
+                  <tr>
+                    <th>Created</th>
+                    <th>Type</th>
+                    <th>Covered Date(s)</th>
+                    <th>Trigger</th>
+                    <th>Size</th>
+                    <th>Verification</th>
+                    <th>Status</th>
+                    <th style={{ textAlign: 'right' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {backupHistory.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--text-muted)' }}>
+                        No backup runs recorded yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    backupHistory.map((rec) => (
+                      <tr key={rec.id}>
+                        <td>{rec.created_at}</td>
+                        <td>
+                          <Badge
+                            size="xs"
+                            variant="light"
+                            color={rec.backup_kind === 'master' ? 'teal' : rec.backup_kind === 'catchup' ? 'orange' : 'blue'}
+                          >
+                            {rec.backup_kind}
+                          </Badge>
+                        </td>
+                        <td>{(rec.coveredDates || [rec.target_date]).join(', ')}</td>
+                        <td><code>{rec.trigger_source}</code></td>
+                        <td>
+                          {rec.compressed_bytes > 0
+                            ? `${Math.max(1, Math.round(rec.compressed_bytes / 1024))} KB`
+                            : '—'}
+                          {rec.raw_bytes > 0 && rec.compressed_bytes > 0 && rec.compressed_bytes < rec.raw_bytes && (
+                            <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem' }}>
+                              {' '}(from {Math.max(1, Math.round(rec.raw_bytes / 1024))} KB)
+                            </span>
+                          )}
+                        </td>
+                        <td>
+                          {rec.integrity_verified ? (
+                            <span style={{ color: 'var(--present)', fontWeight: 600 }}>
+                              Verified{rec.sha256 ? ` · ${rec.sha256.slice(0, 8)}` : ''}
+                            </span>
+                          ) : (
+                            <span style={{ color: 'var(--absent)' }}>Failed</span>
+                          )}
+                        </td>
+                        <td>
+                          <Badge
+                            size="xs"
+                            variant="light"
+                            color={rec.status === 'completed' ? 'green' : rec.status === 'pruned' ? 'gray' : 'red'}
+                          >
+                            {rec.status === 'completed' ? 'Active' : rec.status}
+                          </Badge>
+                        </td>
+                        <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                          {rec.status === 'completed' ? (
+                            <Group gap={4} justify="flex-end" wrap="nowrap">
+                              <Button
+                                size="compact-xs"
+                                variant="light"
+                                onClick={() => void handleDownloadManagedFile(rec)}
+                                loading={backupBusy === `dl-${rec.id}`}
+                              >
+                                Download
+                              </Button>
+                              {rec.backup_kind !== 'master' && (
+                                <Button
+                                  size="compact-xs"
+                                  variant="light"
+                                  color="teal"
+                                  onClick={() => void handlePromoteBackupToMaster(rec.id)}
+                                  loading={backupBusy === `promote-${rec.id}`}
+                                >
+                                  Set Master
+                                </Button>
+                              )}
+                              <Button
+                                size="compact-xs"
+                                variant="subtle"
+                                color="red"
+                                onClick={() => handleDeleteBackupFile(rec)}
+                              >
+                                Delete
+                              </Button>
+                            </Group>
+                          ) : (
+                            <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                              {rec.pruned_at ? `Pruned ${rec.pruned_at}` : '—'}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Paper>
+
           {/* Security & Data Safety Notice Banner */}
           <div
             style={{

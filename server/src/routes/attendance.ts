@@ -86,7 +86,10 @@ router.get('/session', requireAuth, (req, res) => {
 
   try {
     const result = getAttendanceSessionWithRoster(db, req.user!, cId, dt);
-    res.json({ ...result, canManageAttendance: canManageClassAttendance(req.user!, cId) });
+    const todayCivilDate = getColomboCivilDate();
+    const isPastDateLocked = dt < todayCivilDate && !isAdminRole(req.user!.role);
+    const canManage = canManageClassAttendance(req.user!, cId) && !isPastDateLocked;
+    res.json({ ...result, canManageAttendance: canManage, isPastDateLocked });
   } catch (err: any) {
     if (err instanceof AttendanceServiceError) {
       res.status(err.problemDetails.status).json(err.problemDetails);

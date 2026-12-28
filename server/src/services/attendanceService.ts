@@ -8,6 +8,7 @@ import {
 } from '../validation/attendanceValidation.js';
 import { logAuditTx } from '../utils/audit.js';
 import { isAdminRole } from '../middleware/auth.js';
+import { getColomboCivilDate } from '../utils/dateUtils.js';
 
 export interface AttendanceSubmissionSuccess {
   success: true;
@@ -192,6 +193,20 @@ export function processAttendanceSubmission(
           'DATE_OUTSIDE_ACADEMIC_YEAR',
           'Date Outside Academic Year',
           `Date ${payload.date} falls outside the academic year '${yearRow.name}' date range (${yearRow.start_date} to ${yearRow.end_date}).`,
+          '/api/attendance/session'
+        )
+      );
+    }
+
+    // 4b. Teachers (non-admins) cannot take or modify attendance for past dates
+    const todayCivilDate = getColomboCivilDate();
+    if (!isAdminRole(liveUser.role) && payload.date < todayCivilDate) {
+      throw new AttendanceServiceError(
+        createProblemDetails(
+          403,
+          'PAST_ATTENDANCE_FORBIDDEN',
+          'Past Attendance Locked',
+          `Teachers cannot record or modify attendance for past dates (${payload.date}). Only today's register (${todayCivilDate}) may be edited; contact an Administrator for past-date corrections.`,
           '/api/attendance/session'
         )
       );

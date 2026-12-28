@@ -52,6 +52,7 @@ const VALID_TABS = [
   'mobile-classroom-status',
   'user-management',
   'admin',
+  'admin-backup',
   'settings',
   'profile',
   'audit'
@@ -525,6 +526,20 @@ export function App() {
                   <ErrorState
                     title="Administrative Access Required"
                     message="User role management and school administration are restricted to authorized school administrators."
+                    onRetry={() => handleNavigate('dashboard')}
+                    retryLabel="Return to Dashboard"
+                  />
+                </PageContainer>
+              )
+            )}
+            {currentTab === 'admin-backup' && (
+              isUserAdmin(user) ? (
+                <AdminSettings initialTab="backup" user={user} onNavigate={handleNavigate} />
+              ) : (
+                <PageContainer>
+                  <ErrorState
+                    title="Administrative Access Required"
+                    message="Daily and Master backup management is restricted to school administrators and super admins."
                     onRetry={() => handleNavigate('dashboard')}
                     retryLabel="Return to Dashboard"
                   />

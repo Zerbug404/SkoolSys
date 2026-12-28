@@ -9,6 +9,7 @@ import {
   computeServerRosterFingerprint,
   processAttendanceSubmission
 } from '../src/services/attendanceService.js';
+import { getColomboCivilDate, addDaysToCivilDate } from '../src/utils/dateUtils.js';
 
 describe('PR-004 Offline Sync Batch Tests (ATT-023 - ATT-030, ATT-047 - ATT-050)', () => {
   let fixture: TestFixtureData;
@@ -74,7 +75,7 @@ describe('PR-004 Offline Sync Batch Tests (ATT-023 - ATT-030, ATT-047 - ATT-050)
       }
     ];
 
-    const result = processSyncBatch(db, fixture.classTeacher, batch);
+    const result = processSyncBatch(db, fixture.adminUser, batch);
     assert.strictEqual(result.processedCount, 2);
     assert.strictEqual(result.results[0].status, 'applied');
     assert.strictEqual(result.results[0].revision, 1);
@@ -98,7 +99,7 @@ describe('PR-004 Offline Sync Batch Tests (ATT-023 - ATT-030, ATT-047 - ATT-050)
     const fp2 = getValidFingerprint(fixture.testClassA.id, 1, date2);
 
     // Pre-create session for date 2 at revision 1
-    processAttendanceSubmission(db, fixture.classTeacher, {
+    processAttendanceSubmission(db, fixture.adminUser, {
       classId: fixture.testClassA.id,
       date: date2,
       mode: 'draft',
@@ -134,7 +135,7 @@ describe('PR-004 Offline Sync Batch Tests (ATT-023 - ATT-030, ATT-047 - ATT-050)
       }
     ];
 
-    const result = processSyncBatch(db, fixture.classTeacher, batch);
+    const result = processSyncBatch(db, fixture.adminUser, batch);
     assert.strictEqual(result.results[0].status, 'applied');
     assert.strictEqual(result.results[1].status, 'conflicted');
     assert.strictEqual(result.results[1].code, 'ATTENDANCE_CONCURRENCY_CONFLICT');
@@ -142,7 +143,7 @@ describe('PR-004 Offline Sync Batch Tests (ATT-023 - ATT-030, ATT-047 - ATT-050)
 
   // ATT-025: Idempotent replay within sync batch
   it('ATT-025: returns replayed status for identical mutation re-sent in sync batch', () => {
-    const date = '2026-05-05';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
     const mutationId = crypto.randomUUID();
 
@@ -182,7 +183,7 @@ describe('PR-004 Offline Sync Batch Tests (ATT-023 - ATT-030, ATT-047 - ATT-050)
 
   // ATT-027: Replay of already synced item returns cached receipt with 0 duplicate sessions
   it('ATT-027: receipt check prevents duplicate session creation on redundant sync replay', () => {
-    const date = '2026-05-07';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
     const mutationId = crypto.randomUUID();
 
@@ -246,7 +247,7 @@ describe('PR-004 Offline Sync Batch Tests (ATT-023 - ATT-030, ATT-047 - ATT-050)
 
   // ATT-030: Sync receipt stored in attendance_sync_receipts table
   it('ATT-030: persists receipt with payload hash and resulting revision in attendance_sync_receipts', () => {
-    const date = '2026-05-10';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
     const mutationId = crypto.randomUUID();
 
@@ -272,7 +273,7 @@ describe('PR-004 Offline Sync Batch Tests (ATT-023 - ATT-030, ATT-047 - ATT-050)
 
   // ATT-048: Roster fingerprint mismatch inside sync batch returns conflicted
   it('ATT-048: rejects sync item with stale roster fingerprint with ROSTER_FINGERPRINT_MISMATCH', () => {
-    const date = '2026-05-11';
+    const date = getColomboCivilDate();
     const staleFp = 'sha256:1111111111111111111111111111111111111111111111111111111111111111';
 
     const item = {
@@ -293,7 +294,7 @@ describe('PR-004 Offline Sync Batch Tests (ATT-023 - ATT-030, ATT-047 - ATT-050)
 
   // ATT-049: Foreign student injection inside sync batch returns rejected
   it('ATT-049: rejects foreign student record inside sync batch with FOREIGN_STUDENT_ENROLMENT', () => {
-    const date = '2026-05-12';
+    const date = getColomboCivilDate();
     const fp = getValidFingerprint(fixture.testClassA.id, 1, date);
 
     const item = {
@@ -330,7 +331,7 @@ describe('PR-004 Offline Sync Batch Tests (ATT-023 - ATT-030, ATT-047 - ATT-050)
       });
     }
 
-    const result = processSyncBatch(db, fixture.classTeacher, items);
+    const result = processSyncBatch(db, fixture.adminUser, items);
     assert.strictEqual(result.processedCount, 5);
     for (const r of result.results) {
       assert.strictEqual(r.status, 'applied');
@@ -338,5 +339,31 @@ describe('PR-004 Offline Sync Batch Tests (ATT-023 - ATT-030, ATT-047 - ATT-050)
 
     const count = db.prepare("SELECT COUNT(*) as count FROM attendance_sessions WHERE date BETWEEN '2026-05-13' AND '2026-05-17'").get() as { count: number };
     assert.strictEqual(count.count, 5);
+  });
+
+  // ATT-051: Offline sync batch rejects past-date attendance submitted by teachers
+  it('ATT-051: rejects past-date offline sync batch item from class teacher with PAST_ATTENDANCE_FORBIDDEN', () => {
+    const yesterday = addDaysToCivilDate(getColomboCivilDate(), -1);
+    const fp = getValidFingerprint(fixture.testClassA.id, 1, yesterday);
+
+    const result = processSyncBatch(db, fixture.classTeacher, [
+      {
+        classId: fixture.testClassA.id,
+        date: yesterday,
+        mode: 'submitted',
+        baseRevision: 0,
+        clientMutationId: crypto.randomUUID(),
+        rosterFingerprint: fp,
+        notes: 'Stale teacher offline queue',
+        records: [{ student_id: fixture.studentA.id, status: 'present', remarks: null }]
+      }
+    ]);
+
+    assert.strictEqual(result.results[0].status, 'rejected');
+    assert.strictEqual(result.results[0].code, 'PAST_ATTENDANCE_FORBIDDEN');
+    const sessionRow = db
+      .prepare('SELECT id FROM attendance_sessions WHERE class_id = ? AND date = ?')
+      .get(fixture.testClassA.id, yesterday);
+    assert.strictEqual(sessionRow, undefined);
   });
 });

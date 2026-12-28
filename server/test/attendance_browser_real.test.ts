@@ -208,7 +208,7 @@ describe('PR-004: Genuine Automated Browser E2E Tests (Real Chromium & Productio
   async function setupMockSession(context: BrowserContext, page: Page, initialRole: string = 'teacher') {
     let activeRole = initialRole;
 
-    await page.addInitScript(() => {
+    await page.addInitScript((roleArg: string) => {
       (window as any).__SKOOLSYS_TEST_MODE__ = true;
       if (!localStorage.getItem('skoolsys_token')) {
         localStorage.setItem('skoolsys_token', 'synth-jwt-token-pr004');
@@ -219,19 +219,19 @@ describe('PR-004: Genuine Automated Browser E2E Tests (Real Chromium & Productio
         localStorage.setItem(
           'skoolsys_user',
           JSON.stringify({
-            id: 2,
-            staffId: 2,
-            accountId: 2,
-            linkId: 2,
-            username: 'synth_class_teacher',
-            full_name: 'Synthetic Class Teacher',
-            role: 'teacher',
+            id: roleArg === 'admin' ? 1 : 2,
+            staffId: roleArg === 'admin' ? 1 : 2,
+            accountId: roleArg === 'admin' ? 1 : 2,
+            linkId: roleArg === 'admin' ? 1 : 2,
+            username: roleArg === 'admin' ? 'synth_admin' : 'synth_class_teacher',
+            full_name: roleArg === 'admin' ? 'Synthetic Administrator' : 'Synthetic Class Teacher',
+            role: roleArg,
             assignedClassIds: [5],
             classTeacherClassIds: [5]
           })
         );
       }
-    });
+    }, initialRole);
 
     // Safe catch-all registered FIRST (Playwright evaluates last-registered routes first)
     // Uses pathname prefix '/api/' so Vite dev module requests like '/src/api/client.ts' are never intercepted!
@@ -555,9 +555,7 @@ describe('PR-004: Genuine Automated Browser E2E Tests (Real Chromium & Productio
     const context = await browser.newContext();
     const page = await context.newPage();
 
-    await setupMockSession(context, page);
-
-    // Mock API for attendance session: returns students for 2026-05-18
+    await setupMockSession(context, page, 'admin');
     await page.route('**/api/attendance/session*', async (route) => {
       const method = route.request().method();
       const url = route.request().url();
@@ -1467,7 +1465,32 @@ describe('PR-004: Genuine Automated Browser E2E Tests (Real Chromium & Productio
       const cachedDate = await dateField.inputValue();
       const priorDayLoaded = page.waitForResponse(response => response.url().includes('/api/attendance/session?') && response.status() === 200);
       await page.getByRole('button', { name: 'Previous Day' }).click();
-      await priorDayLoaded;
+      const priorDayRes = await priorDayLoaded;
+      const priorDayJson = await priorDayRes.json();
+      assert.strictEqual(priorDayJson.canManageAttendance, false, 'Backend must mark past date read-only for teachers');
+      assert.strictEqual(priorDayJson.isPastDateLocked, true);
+      await page.getByTestId('past-attendance-locked-banner').waitFor({ state: 'visible', timeout: 6000 });
+      assert.strictEqual(await page.locator('button:has-text("Save Draft")').count(), 0, 'Teachers cannot save draft on past dates');
+      assert.strictEqual(await page.locator('.attendance-btn-group button:not([disabled])').count(), 0, 'All marking controls must be disabled on past dates for teachers');
+
+      // Direct POST API attempt by teacher for yesterday is also rejected server-side with 403 PAST_ATTENDANCE_FORBIDDEN
+      const yesterdayStr = priorDayJson.session?.date || await dateField.inputValue();
+      const teacherPastPost = await testServer.request('/api/attendance/session', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + authToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          classId: fixtures.classTeacher.classId,
+          date: yesterdayStr,
+          mode: 'submitted',
+          baseRevision: 0,
+          clientMutationId: crypto.randomUUID(),
+          rosterFingerprint: priorDayJson.rosterFingerprint,
+          records: [{ student_id: fixtures.studentA.id, status: 'present', remarks: null }]
+        })
+      });
+      assert.strictEqual(teacherPastPost.status, 403);
+      assert.strictEqual((await teacherPastPost.json()).code, 'PAST_ATTENDANCE_FORBIDDEN');
+
       await page.getByText('Synthetic Student Alpha', { exact: true }).first().waitFor();
       directDb.prepare('DELETE FROM teacher_assignments WHERE teacher_id = ?').run(fixtures.classTeacher.id);
       directDb.prepare('UPDATE classes SET class_teacher_id = NULL WHERE id = ?').run(fixtures.classTeacher.classId);

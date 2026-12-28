@@ -1,8 +1,12 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Users,
   UserPlus,
   Upload,
+  Download,
+  FileDown,
+  FileSpreadsheet,
+  CheckCircle2,
   Search,
   Edit2,
   Shield,
@@ -12,9 +16,10 @@ import {
   UserCheck,
   Eye,
   Phone,
-  BookOpen,
   History,
-  ArrowLeft
+  ArrowLeft,
+  Link2,
+  UserCog
 } from 'lucide-react';
 import {
   Modal,
@@ -31,7 +36,14 @@ import {
   Tooltip,
   Divider,
   SimpleGrid,
-  Badge
+  Badge,
+  Tabs,
+  SegmentedControl,
+  Radio,
+  Checkbox,
+  Alert,
+  Switch,
+  ScrollArea
 } from '@mantine/core';
 import { useForm, isNotEmpty } from '@mantine/form';
 import { api } from '../api/client';
@@ -162,32 +174,58 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
     }
   });
 
-  // CSV Import State
+  // CSV Import & Export State
+  const [exportCapabilities, setExportCapabilities] = useState<{
+    canExportFull: boolean;
+    canExportBasicRoster: boolean;
+    roleSummary: string;
+  }>({ canExportFull: false, canExportBasicRoster: false, roleSummary: '' });
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [exportChoice, setExportChoice] = useState<'full_registry' | 'import_template' | 'basic_roster'>('full_registry');
+  const [exporting, setExporting] = useState(false);
+
+  const [importModalTab, setImportModalTab] = useState<string>('upload');
+  const [importMode, setImportMode] = useState<'create' | 'update'>('create');
+  const [errorPolicy, setErrorPolicy] = useState<'reject_all' | 'valid_only'>('reject_all');
   const [csvFileContent, setCsvFileContent] = useState<string>('');
   const [fileName, setFileName] = useState<string>('');
   const [importPreview, setImportPreview] = useState<any | null>(null);
+  const [showOnlyIssues, setShowOnlyIssues] = useState(false);
+  const [confirmGovernanceChanges, setConfirmGovernanceChanges] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(() => `staff-imp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   const [importing, setImporting] = useState(false);
+  const [importBatches, setImportBatches] = useState<any[]>([]);
+  const [loadingBatches, setLoadingBatches] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Load Directory & Structure Data
   const loadStaffData = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
-      const [staffRes, classesRes, sectionsRes] = await Promise.all([
+      const [staffRes, classesRes, sectionsRes, capRes] = await Promise.all([
         isAdmin ? api.getStaff() : api.getSectionStaff(),
         api.getClasses().catch(() => ({ classes: [] })),
-        api.getSections().catch(() => ({ sections: [] }))
+        api.getSections().catch(() => ({ sections: [] })),
+        api.getStaffExportCapabilities(isAdmin).catch(() => ({
+          canExportFull: isAdmin,
+          canExportBasicRoster: isAdmin,
+          roleSummary: user?.role || ''
+        }))
       ]);
       setStaffList(staffRes.staff || staffRes.teachers || []);
       setClasses(classesRes.classes || []);
       setSections(sectionsRes.sections || []);
+      setExportCapabilities(capRes);
+      if (capRes.canExportFull) setExportChoice('full_registry');
+      else if (capRes.canExportBasicRoster) setExportChoice('basic_roster');
     } catch (err: any) {
       console.error('Failed to load staff directory:', err);
       setError(err.message || 'Unable to load staff directory.');
     } finally {
       setLoading(false);
     }
-  }, [isAdmin]);
+  }, [isAdmin, user?.role]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -369,6 +407,72 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
     onNavigate?.('user-management');
   };
 
+  const rotateImportState = useCallback(() => {
+    setImportPreview(null);
+    setConfirmGovernanceChanges(false);
+    setShowOnlyIssues(false);
+    setIdempotencyKey(`staff-imp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  }, []);
+
+  const triggerBlobDownload = (blob: Blob, downloadName: string) => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = downloadName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const loadImportBatches = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      setLoadingBatches(true);
+      const res = await api.getStaffImportBatches(20);
+      setImportBatches(res.batches || []);
+    } catch (err) {
+      console.error('Failed to load staff import batches:', err);
+    } finally {
+      setLoadingBatches(false);
+    }
+  }, [isAdmin]);
+
+  const handleDownloadStaffTemplate = async () => {
+    try {
+      const { blob, filename } = await api.downloadStaffImportTemplate(importMode);
+      triggerBlobDownload(blob, filename);
+    } catch (err: any) {
+      showError(err.message || 'Failed to download staff template.');
+    }
+  };
+
+  const handleExportStaffCsv = async (choice: 'full_registry' | 'import_template' | 'basic_roster') => {
+    try {
+      setExporting(true);
+      const scope = choice === 'basic_roster' ? 'basic_roster' : 'full';
+      const format = choice === 'import_template' ? 'import_template' : 'registry';
+      const { blob, filename } = await api.exportStaffCsv(
+        {
+          search: searchQuery.trim() || undefined,
+          role: roleFilter !== 'all' ? roleFilter : undefined,
+          status: statusFilter !== 'all' ? statusFilter : undefined,
+          sectionId: sectionFilter !== 'all' ? sectionFilter : undefined,
+          scope,
+          format
+        },
+        isAdmin
+      );
+      triggerBlobDownload(blob, filename);
+      setShowExportModal(false);
+      showSuccess(`Exported ${filename}.`);
+    } catch (err: any) {
+      showError(err.message || 'Failed to export staff CSV.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   // Handle CSV File Selection
   const handleCsvFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -376,36 +480,96 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
 
     setFileName(file.name);
     const reader = new FileReader();
-    reader.onload = async (evt) => {
-      const text = evt.target?.result as string;
+    reader.onload = (evt) => {
+      const text = (evt.target?.result as string) || '';
       setCsvFileContent(text);
-      try {
-        const preview = await api.importStaffCsv({ csvData: text, mode: 'preview' });
-        setImportPreview(preview);
-      } catch (err: any) {
-        showError(err.message || 'Failed to parse CSV preview.');
-      }
+      rotateImportState();
     };
     reader.readAsText(file);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handlePreviewStaffImport = async () => {
+    if (!csvFileContent.trim()) return;
+    const source = csvFileContent;
+    const modeAtPreview = importMode;
+    rotateImportState();
+    try {
+      setImporting(true);
+      const preview = await api.importStaffCsv({
+        csvData: source,
+        execute: false,
+        importMode: modeAtPreview,
+        errorPolicy
+      });
+      setImportPreview({ ...preview, source, modeAtPreview });
+    } catch (err: any) {
+      showError(err.message || 'Failed to parse CSV preview.');
+    } finally {
+      setImporting(false);
+    }
   };
 
   const handleCommitImport = async () => {
-    if (!csvFileContent) return;
+    if (!importPreview || importPreview.source !== csvFileContent || importPreview.modeAtPreview !== importMode) return;
     try {
       setImporting(true);
-      const res = await api.importStaffCsv({ csvData: csvFileContent, mode: 'commit' });
-      showSuccess(res.message || `Imported ${res.importedCount} staff member(s) for verification.`);
+      const res = await api.importStaffCsv({
+        csvData: importPreview.source,
+        execute: true,
+        importMode,
+        errorPolicy,
+        confirmGovernanceChanges,
+        idempotencyKey
+      });
+      showSuccess(
+        res.message ||
+          (importMode === 'update'
+            ? `Updated ${res.updatedCount} staff member(s).`
+            : `Imported ${res.importedCount} staff member(s).`)
+      );
       setShowImportModal(false);
       setCsvFileContent('');
       setFileName('');
-      setImportPreview(null);
-      loadStaffData();
+      rotateImportState();
+      void loadStaffData();
     } catch (err: any) {
       showError(err.message || 'Failed to import CSV staff.');
     } finally {
       setImporting(false);
     }
   };
+
+  const handleDownloadStaffErrorCsv = () => {
+    if (!importPreview?.errorCsv) return;
+    const blob = new Blob([importPreview.errorCsv], { type: 'text/csv;charset=utf-8;' });
+    triggerBlobDownload(blob, `skoolsys-staff-import-errors-${importMode}-${new Date().toISOString().split('T')[0]}.csv`);
+  };
+
+  const canCommitStaffImport = Boolean(
+    importPreview &&
+      importPreview.source === csvFileContent &&
+      importPreview.modeAtPreview === importMode &&
+      importPreview.validCount > 0 &&
+      (errorPolicy === 'valid_only' || importPreview.errorCount === 0) &&
+      (!importPreview.requiresGovernanceConfirmation || confirmGovernanceChanges)
+  );
+
+  const filteredStaffPreviewRows = useMemo(() => {
+    const rows = importPreview?.preview || [];
+    if (!showOnlyIssues) return rows;
+    return rows.filter((r: any) => r.status !== 'valid');
+  }, [importPreview, showOnlyIssues]);
+
+  const sampleCreateStaffCsv = [
+    'full_name,staff_id,email,phone_number,role,description,designation,qualifications',
+    '"M. I. Mohamed Rifas","STF-201","rifas@kcc.lk","+94 77 111 2233","teacher","Mathematics Teacher","Senior Teacher","B.Sc., PGDE"'
+  ].join('\n');
+
+  const sampleUpdateStaffCsv = [
+    'staff_id,phone_number,designation,address,status',
+    '"STF-006","+94 77 201 9999","Senior English Coordinator","No 18 Main St, Kattankudy","active"'
+  ].join('\n');
 
   const watchedAddRole = addStaffForm.useWatchValue('role');
   const watchedEditRole = editStaffForm.useWatchValue('role');
@@ -610,21 +774,8 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
                       ))}
                     </div>
                   )}
-                  {(viewedStaff.assigned_subjects || []).length > 0 && (
-                    <div className="teachers-access-row">
-                      <span className="teachers-access-group-icon" title="Subject Allocations">
-                        <BookOpen size={12} aria-hidden="true" />
-                      </span>
-                      {viewedStaff.assigned_subjects.map((sub: any) => (
-                        <span key={sub.assignment_id} className="access-chip subject">
-                          {sub.class_name}: {sub.subject_name}
-                        </span>
-                      ))}
-                    </div>
-                  )}
                   {(viewedStaff.assigned_sections || []).length === 0 &&
-                    (viewedStaff.assigned_classes || []).length === 0 &&
-                    (viewedStaff.assigned_subjects || []).length === 0 && (
+                    (viewedStaff.assigned_classes || []).length === 0 && (
                       <Text size="sm" c="dimmed">
                         {viewedStaff.role === 'admin' || viewedStaff.role === 'super_admin'
                           ? 'School-wide Access'
@@ -820,28 +971,49 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
           </p>
         </div>
 
-        {isAdmin && (
+        {(isAdmin || exportCapabilities.canExportFull || exportCapabilities.canExportBasicRoster) && (
           <div className="teachers-header-actions">
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setShowImportModal(true)}
-            >
-              <Upload size={16} />
-              Import Staff CSV
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => {
-                setAddClassIds([]);
-                setAddSectionIds([]);
-                setShowAddModal(true);
-              }}
-            >
-              <UserPlus size={16} />
-              Add Verified Staff
-            </button>
+            {(exportCapabilities.canExportFull || exportCapabilities.canExportBasicRoster) && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  setExportChoice(exportCapabilities.canExportFull ? 'full_registry' : 'basic_roster');
+                  setShowExportModal(true);
+                }}
+              >
+                <Download size={16} />
+                {exportCapabilities.canExportFull ? 'Export Staff CSV' : 'Export Section Roster'}
+              </button>
+            )}
+            {isAdmin && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setImportModalTab('upload');
+                    setShowImportModal(true);
+                    void loadImportBatches();
+                  }}
+                >
+                  <Upload size={16} />
+                  Import Staff CSV
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    setAddClassIds([]);
+                    setAddSectionIds([]);
+                    setShowAddModal(true);
+                  }}
+                >
+                  <UserPlus size={16} />
+                  Add Verified Staff
+                </button>
+              </>
+            )}
           </div>
         )}
       </header>
@@ -1000,7 +1172,6 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
                   const displayName = cleanStaffDisplayName(staff.full_name);
                   const assignedSections = staff.assigned_sections || [];
                   const assignedClasses = staff.assigned_classes || [];
-                  const assignedSubjects = staff.assigned_subjects || [];
                   const visibleSections = assignedSections.slice(0, 2);
                   const hiddenSections = assignedSections.slice(2);
                   const visibleClasses = assignedClasses.slice(0, 4);
@@ -1061,9 +1232,10 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
                               <span className="teachers-access-group-icon" title="Assigned Sections">
                                 <Layers size={12} aria-hidden="true" />
                               </span>
-                              {visibleSections.map((sec: any) => (
+                              {visibleSections.map((sec: any, idx: number) => (
                                 <span key={`sec-${sec.id}`} className="access-chip section">
                                   {sec.name}
+                                  {idx < visibleSections.length - 1 ? ',' : ''}
                                 </span>
                               ))}
                               {hiddenSections.length > 0 && (
@@ -1080,14 +1252,15 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
                             </div>
                           )}
 
-                          {(assignedClasses.length > 0 || assignedSubjects.length > 0) && (
+                          {assignedClasses.length > 0 && (
                             <div className="teachers-access-row">
-                              <span className="teachers-access-group-icon" title="Assigned Classes & Subjects">
+                              <span className="teachers-access-group-icon" title="Assigned Classes">
                                 <School size={12} aria-hidden="true" />
                               </span>
-                              {visibleClasses.map((cls: any) => (
+                              {visibleClasses.map((cls: any, idx: number) => (
                                 <span key={`cls-${cls.id}`} className="access-chip class">
                                   {cls.name}
+                                  {idx < visibleClasses.length - 1 ? ',' : ''}
                                 </span>
                               ))}
                               {hiddenClasses.length > 0 && (
@@ -1101,26 +1274,11 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
                                   </span>
                                 </Tooltip>
                               )}
-                              {assignedSubjects.length > 0 && (
-                                <Tooltip
-                                  label={assignedSubjects
-                                    .map((sub: any) => `${sub.class_name}: ${sub.subject_name}`)
-                                    .join(' • ')}
-                                  multiline
-                                  maw={280}
-                                >
-                                  <span className="access-chip subject">
-                                    <BookOpen size={11} aria-hidden="true" />
-                                    {assignedSubjects.length} Subject{assignedSubjects.length === 1 ? '' : 's'}
-                                  </span>
-                                </Tooltip>
-                              )}
                             </div>
                           )}
 
                           {assignedSections.length === 0 &&
                             assignedClasses.length === 0 &&
-                            assignedSubjects.length === 0 &&
                             (staff.role === 'admin' || staff.role === 'super_admin' ? (
                               <span className="access-chip school-wide">
                                 <Shield size={11} aria-hidden="true" />
@@ -1135,22 +1293,34 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
                       </td>
 
                       <td>
-                        <Group gap={6} wrap="nowrap">
-                          <Badge
-                            size="sm"
-                            variant="light"
-                            color={(staff.linked_accounts_count || 0) > 0 ? 'blue' : 'gray'}
-                          >
-                            {staff.linked_accounts_count || 0} linked
-                          </Badge>
-                          {isAdmin && onNavigate && (
-                            <Button
-                              size="compact-xs"
-                              variant="subtle"
-                              onClick={() => openUserManagementForStaff(staff.id)}
+                        <Group gap={8} wrap="nowrap">
+                          <Tooltip label={`${staff.linked_accounts_count || 0} linked login account(s)`}>
+                            <Group
+                              gap={4}
+                              wrap="nowrap"
+                              style={{
+                                color: (staff.linked_accounts_count || 0) > 0 ? 'var(--primary, #2563eb)' : 'var(--text-muted, #64748b)',
+                                fontSize: '0.8rem',
+                                fontWeight: 700,
+                                fontVariantNumeric: 'tabular-nums'
+                              }}
                             >
-                              Manage
-                            </Button>
+                              <Link2 size={14} aria-hidden="true" />
+                              <span>{staff.linked_accounts_count || 0}</span>
+                            </Group>
+                          </Tooltip>
+                          {isAdmin && onNavigate && (
+                            <Tooltip label={`Manage Linked Accounts for ${displayName}`}>
+                              <ActionIcon
+                                variant="default"
+                                size={28}
+                                radius="md"
+                                aria-label={`Manage linked accounts for ${displayName}`}
+                                onClick={() => openUserManagementForStaff(staff.id)}
+                              >
+                                <UserCog size={14} />
+                              </ActionIcon>
+                            </Tooltip>
                           )}
                         </Group>
                       </td>
@@ -1172,19 +1342,28 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
                       <td style={{ textAlign: 'right' }}>
                         <Group gap={6} justify="flex-end" wrap="nowrap">
                           <Tooltip label="View Full Profile & Assignment History">
-                            <ActionIcon variant="subtle" color="gray" onClick={() => openViewPage(staff)}>
-                              <Eye size={16} />
+                            <ActionIcon
+                              variant="default"
+                              size={30}
+                              radius="md"
+                              aria-label={`View ${displayName}`}
+                              onClick={() => openViewPage(staff)}
+                            >
+                              <Eye size={15} />
                             </ActionIcon>
                           </Tooltip>
                           {isAdmin && (
                             <Tooltip label={canManage ? 'Edit Staff Info & Assignments' : 'Super Admin required to modify another Admin'}>
                               <ActionIcon
-                                variant="subtle"
-                                color="blue"
+                                variant="default"
+                                size={30}
+                                radius="md"
                                 disabled={!canManage}
+                                aria-label={`Edit ${displayName}`}
                                 onClick={() => openEditModal(staff)}
+                                style={canManage ? { color: 'var(--primary, #2563eb)' } : undefined}
                               >
-                                <Edit2 size={15} />
+                                <Edit2 size={14} />
                               </ActionIcon>
                             </Tooltip>
                           )}
@@ -1205,7 +1384,6 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
               const displayName = cleanStaffDisplayName(staff.full_name);
               const assignedSections = staff.assigned_sections || [];
               const assignedClasses = staff.assigned_classes || [];
-              const assignedSubjects = staff.assigned_subjects || [];
 
               return (
                 <article key={`m-staff-${staff.id}`} className="teachers-mobile-card">
@@ -1248,16 +1426,23 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
                       </span>
                     )}
 
-                    <Badge
-                      size="sm"
-                      variant="light"
-                      color={(staff.linked_accounts_count || 0) > 0 ? 'blue' : 'gray'}
+                    <Group
+                      gap={4}
+                      wrap="nowrap"
+                      title={`${staff.linked_accounts_count || 0} linked login account(s)`}
+                      style={{
+                        color: (staff.linked_accounts_count || 0) > 0 ? 'var(--primary, #2563eb)' : 'var(--text-muted, #64748b)',
+                        fontSize: '0.78rem',
+                        fontWeight: 700,
+                        fontVariantNumeric: 'tabular-nums'
+                      }}
                     >
-                      {staff.linked_accounts_count || 0} linked
-                    </Badge>
+                      <Link2 size={13} aria-hidden="true" />
+                      <span>{staff.linked_accounts_count || 0}</span>
+                    </Group>
                   </div>
 
-                  {(assignedSections.length > 0 || assignedClasses.length > 0 || assignedSubjects.length > 0) && (
+                  {(assignedSections.length > 0 || assignedClasses.length > 0) && (
                     <div className="teachers-access-cell">
                       {assignedSections.length > 0 && (
                         <div className="teachers-access-row">
@@ -1276,12 +1461,6 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
                             </span>
                           ))}
                         </div>
-                      )}
-                      {assignedSubjects.length > 0 && (
-                        <span className="access-chip subject" style={{ width: 'fit-content' }}>
-                          <BookOpen size={11} aria-hidden="true" />
-                          {assignedSubjects.length} Subject{assignedSubjects.length === 1 ? '' : 's'}
-                        </span>
                       )}
                     </div>
                   )}
@@ -1577,136 +1756,417 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
         </form>
       </Modal>
 
-      {/* MODAL 5: BULK CSV IMPORT */}
-      {showImportModal && (
-        <div className="modal-backdrop">
-          <div className="modal-card" style={{ maxWidth: 640 }}>
-            <div className="modal-header">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Upload size={18} color="var(--primary)" />
-                <h2 className="modal-title">Bulk Staff Import & Onboarding</h2>
-              </div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-icon"
-                onClick={() => setShowImportModal(false)}
+      {/* MODAL 4B: SERVER-AUDITED STAFF CSV EXPORT */}
+      <Modal
+        opened={showExportModal}
+        onClose={() => setShowExportModal(false)}
+        title={
+          <Group gap="xs">
+            <Download size={18} color="var(--primary, #2563eb)" />
+            <Text fw={650} size="md">Export Staff Records (CSV)</Text>
+          </Group>
+        }
+        size="md"
+        radius="md"
+        centered
+      >
+        <Stack gap="md">
+          <Text size="sm" c="dimmed">
+            Exports reflect your active filters ({filteredStaff.length} visible staff). All exports are formula-sanitized and audit-logged.
+          </Text>
+
+          <Radio.Group
+            value={exportChoice}
+            onChange={(val) => setExportChoice(val as any)}
+            label="Select Export Format"
+          >
+            <Stack gap="xs" mt="xs">
+              {exportCapabilities.canExportFull && (
+                <>
+                  <Radio
+                    value="full_registry"
+                    label="Full Staff Directory (Complete Metadata)"
+                    description="Includes staff ID, role, contacts, designation, qualifications, DOB, address, emergency contact, and assignments."
+                  />
+                  <Radio
+                    value="import_template"
+                    label="Bulk Update / Re-Import Compatible CSV"
+                    description="Uses canonical import headers (`staff_id`, `full_name`, `email`, `status`, etc.) for bulk editing and re-upload."
+                  />
+                </>
+              )}
+              <Radio
+                value="basic_roster"
+                label="Basic Section / School Staff Roster (Privacy-Safe)"
+                description="Excludes personal DOB, residential address, and emergency contacts. Includes Staff ID, Name, Role, Designation, Contact, and Assignments."
+              />
+            </Stack>
+          </Radio.Group>
+
+          <Group justify="flex-end" gap="sm" mt="xs">
+            <Button variant="default" onClick={() => setShowExportModal(false)} disabled={exporting}>
+              Cancel
+            </Button>
+            <Button
+              color="refinedBlue"
+              loading={exporting}
+              leftSection={<Download size={14} />}
+              onClick={() => void handleExportStaffCsv(exportChoice)}
+            >
+              Download CSV
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+
+      {/* MODAL 5: BULK CSV IMPORT & UPDATE */}
+      <Modal
+        opened={showImportModal}
+        onClose={() => setShowImportModal(false)}
+        title={
+          <Group gap="xs">
+            <FileSpreadsheet size={20} color="var(--primary, #2563eb)" />
+            <Text fw={650} size="md">Bulk Staff CSV Import &amp; Update</Text>
+          </Group>
+        }
+        size="xl"
+        radius="md"
+        centered
+      >
+        <Tabs value={importModalTab} onChange={(val) => setImportModalTab(val || 'upload')}>
+          <Tabs.List mb="md">
+            <Tabs.Tab value="upload" leftSection={<Upload size={14} />}>
+              Import / Update CSV
+            </Tabs.Tab>
+            <Tabs.Tab
+              value="history"
+              leftSection={<History size={14} />}
+              onClick={() => void loadImportBatches()}
+            >
+              Batch History ({importBatches.length})
+            </Tabs.Tab>
+          </Tabs.List>
+
+          <Tabs.Panel value="upload">
+            <Stack gap="md">
+              <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+                <div>
+                  <Text size="xs" fw={700} c="dimmed" tt="uppercase" mb={4}>
+                    Import Mode
+                  </Text>
+                  <SegmentedControl
+                    value={importMode}
+                    onChange={(val) => {
+                      const nextMode = val === 'update' ? 'update' : 'create';
+                      setImportMode(nextMode);
+                      rotateImportState();
+                    }}
+                    disabled={importing}
+                    data={[
+                      { label: 'Create New Staff', value: 'create' },
+                      { label: 'Update Existing Staff', value: 'update' }
+                    ]}
+                  />
+                </div>
+
+                <Group gap="xs">
+                  <Button
+                    variant="light"
+                    color="slate"
+                    size="xs"
+                    leftSection={<FileDown size={14} />}
+                    onClick={() => void handleDownloadStaffTemplate()}
+                    disabled={importing}
+                  >
+                    Download {importMode === 'update' ? 'Update' : 'Create'} Template
+                  </Button>
+                  <Button
+                    variant="light"
+                    color="slate"
+                    size="xs"
+                    onClick={() => {
+                      setCsvFileContent(importMode === 'update' ? sampleUpdateStaffCsv : sampleCreateStaffCsv);
+                      setFileName('');
+                      rotateImportState();
+                    }}
+                    disabled={importing}
+                  >
+                    Load Sample
+                  </Button>
+                </Group>
+              </Group>
+
+              <Alert
+                color="blue"
+                variant="light"
+                title={importMode === 'create' ? 'Create New Staff (Credential-Free)' : 'Update Existing Staff'}
               >
-                &times;
-              </button>
-            </div>
+                <Text size="xs">
+                  {importMode === 'create'
+                    ? 'Imported staff join the school roster without login accounts until linked in User Management. Duplicate Staff IDs or Emails are rejected.'
+                    : 'Matches existing staff by Staff ID and rejects unknown IDs. Leave optional columns blank to preserve existing values. Staff IDs cannot be changed.'}
+                </Text>
+              </Alert>
 
-            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-                  Upload a CSV file containing staff metadata. Imported staff join the roster without login accounts until linked in User Management.
-                </p>
-                <a
-                  href="/api/admin/staff/template"
-                  download="kcc_staff_template.csv"
-                  className="btn btn-secondary btn-sm"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+                <Group gap="xs">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    id="staffCsvUpload"
+                    accept=".csv,text/csv"
+                    style={{ display: 'none' }}
+                    onChange={handleCsvFile}
+                    data-testid="staff-csv-file-input"
+                  />
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    leftSection={<Upload size={14} />}
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={importing}
+                  >
+                    Choose .CSV File
+                  </Button>
+                  {fileName && (
+                    <Badge variant="light" color="blue" size="sm">
+                      {fileName}
+                    </Badge>
+                  )}
+                </Group>
+
+                <Button
+                  variant="light"
+                  color="refinedBlue"
+                  size="xs"
+                  onClick={() => void handlePreviewStaffImport()}
+                  loading={importing}
+                  disabled={importing || !csvFileContent.trim()}
                 >
-                  Download CSV Template
-                </a>
-              </div>
+                  Validate &amp; Preview CSV
+                </Button>
+              </Group>
 
-              <div
-                style={{
-                  border: '2px dashed var(--border-color)',
-                  borderRadius: 8,
-                  padding: '2rem 1rem',
-                  textAlign: 'center',
-                  background: 'var(--bg-card)'
+              <textarea
+                className="form-textarea"
+                rows={5}
+                value={csvFileContent}
+                onChange={(e) => {
+                  setCsvFileContent(e.target.value);
+                  setFileName('');
+                  rotateImportState();
                 }}
-              >
-                <input
-                  type="file"
-                  id="staffCsvUpload"
-                  accept=".csv"
-                  style={{ display: 'none' }}
-                  onChange={handleCsvFile}
-                />
-                <label
-                  htmlFor="staffCsvUpload"
-                  style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}
-                >
-                  <Upload size={28} color="var(--primary)" />
-                  <span style={{ fontSize: '0.875rem', fontWeight: 600 }}>
-                    {fileName ? fileName : 'Choose CSV file to upload'}
-                  </span>
-                  <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                    Columns: full_name, staff_id, email, phone_number, role, description
-                  </span>
-                </label>
-              </div>
+                disabled={importing}
+                placeholder="Upload a .csv file or paste staff CSV rows here..."
+                style={{ fontFamily: 'monospace', fontSize: '0.8rem', width: '100%', borderRadius: 8 }}
+              />
 
               {importPreview && (
-                <div style={{ marginTop: '0.5rem' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                    <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Validation Preview</span>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                      Total: {importPreview.totalRows} &bull; Valid: {importPreview.validCount} &bull; Duplicates: {importPreview.duplicateCount} &bull; Invalid: {importPreview.invalidCount}
-                    </span>
-                  </div>
+                <Paper withBorder p="sm" radius="md">
+                  <Stack gap="sm">
+                    <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                      <Group gap="xs" wrap="wrap">
+                        <Text size="sm" fw={650}>CSV Validation Summary</Text>
+                        <Badge color="green" variant="light" size="sm">
+                          {importPreview.validCount} valid
+                        </Badge>
+                        {importPreview.duplicateCount > 0 && (
+                          <Badge color="orange" variant="light" size="sm">
+                            {importPreview.duplicateCount} duplicate(s)
+                          </Badge>
+                        )}
+                        {importPreview.invalidCount > 0 && (
+                          <Badge color="red" variant="light" size="sm">
+                            {importPreview.invalidCount} invalid
+                          </Badge>
+                        )}
+                        {importPreview.governanceChangeCount > 0 && (
+                          <Badge color="yellow" variant="light" size="sm">
+                            {importPreview.governanceChangeCount} role/status change(s)
+                          </Badge>
+                        )}
+                      </Group>
 
-                  <div style={{ maxHeight: 200, overflowY: 'auto', border: '1px solid var(--border-color)', borderRadius: 6 }}>
-                    <table className="teachers-table" style={{ fontSize: '0.8rem' }}>
-                      <thead>
-                        <tr>
-                          <th>Row</th>
-                          <th>Full Name</th>
-                          <th>Staff ID</th>
-                          <th>Email</th>
-                          <th>Role</th>
-                          <th>Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {importPreview.preview?.map((row: any, idx: number) => (
-                          <tr key={idx}>
-                            <td>{row.rowNumber}</td>
-                            <td>{row.full_name}</td>
-                            <td><code>{row.staff_id}</code></td>
-                            <td>{row.email}</td>
-                            <td>{row.role}</td>
-                            <td>
-                              {row.status === 'valid' ? (
-                                <span style={{ color: '#059669', fontWeight: 600 }}>Valid</span>
-                              ) : (
-                                <span style={{ color: '#dc2626', fontWeight: 600 }} title={row.error}>
-                                  {row.error || row.status}
-                                </span>
-                              )}
-                            </td>
+                      <Group gap="sm">
+                        <Switch
+                          size="xs"
+                          label="Issues only"
+                          checked={showOnlyIssues}
+                          onChange={(e) => setShowOnlyIssues(e.currentTarget.checked)}
+                        />
+                        {importPreview.errorCsv && (
+                          <Button
+                            size="xs"
+                            variant="light"
+                            color="red"
+                            leftSection={<FileDown size={13} />}
+                            onClick={handleDownloadStaffErrorCsv}
+                          >
+                            Download Error Report (.csv)
+                          </Button>
+                        )}
+                      </Group>
+                    </Group>
+
+                    <ScrollArea mah={220}>
+                      <table className="teachers-table" style={{ fontSize: '0.78rem' }}>
+                        <thead>
+                          <tr>
+                            <th>Row</th>
+                            <th>Staff ID</th>
+                            <th>Full Name</th>
+                            <th>Email</th>
+                            <th>Role</th>
+                            {importMode === 'update' && <th>Field Changes</th>}
+                            <th>Status</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-            </div>
+                        </thead>
+                        <tbody>
+                          {filteredStaffPreviewRows.map((row: any) => (
+                            <tr key={row.rowNumber}>
+                              <td>{row.rowNumber}</td>
+                              <td><code>{row.staff_id || '—'}</code></td>
+                              <td>{row.full_name || '—'}</td>
+                              <td>{row.email || '—'}</td>
+                              <td>{row.role}</td>
+                              {importMode === 'update' && (
+                                <td>
+                                  {row.changes?.length > 0 ? (
+                                    <Stack gap={2}>
+                                      {row.changes.map((c: any, idx: number) => (
+                                        <Text key={idx} size="xs">
+                                          <strong>{c.label}:</strong> {c.oldValue || '∅'} → {c.newValue || '∅'}
+                                        </Text>
+                                      ))}
+                                    </Stack>
+                                  ) : (
+                                    <Text size="xs" c="dimmed">No changes</Text>
+                                  )}
+                                </td>
+                              )}
+                              <td>
+                                {row.status === 'valid' ? (
+                                  <span style={{ color: '#059669', display: 'inline-flex', alignItems: 'center', gap: 3, fontWeight: 600 }}>
+                                    <CheckCircle2 size={12} /> Valid
+                                  </span>
+                                ) : (
+                                  <span style={{ color: '#dc2626', fontWeight: 600 }}>
+                                    {(row.errors || []).join('; ') || row.error || row.status}
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </ScrollArea>
 
-            <div className="modal-footer" style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setShowImportModal(false)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                disabled={!importPreview || importPreview.validCount === 0 || importing}
-                onClick={handleCommitImport}
-              >
-                {importing ? 'Importing...' : `Import ${importPreview?.validCount || 0} Staff`}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+                    {importPreview.errorCount > 0 && (
+                      <Paper withBorder p="xs" radius="sm" bg="var(--bg-subtle, #f8fafc)">
+                        <Radio.Group
+                          label="Error Policy (Default: Reject All)"
+                          value={errorPolicy}
+                          onChange={(val) => setErrorPolicy(val === 'valid_only' ? 'valid_only' : 'reject_all')}
+                          size="xs"
+                        >
+                          <Group gap="md" mt={4}>
+                            <Radio value="reject_all" label="Reject entire batch when errors exist (Default)" />
+                            <Radio
+                              value="valid_only"
+                              label={`Import ${importPreview.validCount} valid row(s) only & skip ${importPreview.errorCount} failed`}
+                              disabled={importPreview.validCount === 0}
+                            />
+                          </Group>
+                        </Radio.Group>
+                      </Paper>
+                    )}
+
+                    {importPreview.requiresGovernanceConfirmation && (
+                      <Checkbox
+                        data-testid="staff-confirm-governance-checkbox"
+                        size="xs"
+                        color="orange"
+                        checked={confirmGovernanceChanges}
+                        onChange={(e) => setConfirmGovernanceChanges(e.currentTarget.checked)}
+                        label={`I confirm ${importPreview.governanceChangeCount} staff role or active status change(s) (linked user sessions will be invalidated where changed).`}
+                      />
+                    )}
+                  </Stack>
+                </Paper>
+              )}
+
+              <Group justify="flex-end" gap="sm" mt="xs">
+                <Button variant="default" onClick={() => setShowImportModal(false)} disabled={importing}>
+                  Cancel
+                </Button>
+                <Button
+                  color="refinedBlue"
+                  disabled={importing || !canCommitStaffImport}
+                  loading={importing}
+                  onClick={() => void handleCommitImport()}
+                >
+                  {importMode === 'update' ? 'Commit Staff Updates' : `Import ${importPreview?.validCount || 0} Staff`}
+                </Button>
+              </Group>
+            </Stack>
+          </Tabs.Panel>
+
+          <Tabs.Panel value="history">
+            <Stack gap="sm">
+              <Group justify="space-between" align="center">
+                <Text size="sm" c="dimmed">
+                  Recent committed staff bulk import and update batches.
+                </Text>
+                <Button variant="subtle" size="xs" onClick={() => void loadImportBatches()} loading={loadingBatches}>
+                  Refresh
+                </Button>
+              </Group>
+
+              {loadingBatches ? (
+                <Text size="sm" c="dimmed">Loading batch history...</Text>
+              ) : importBatches.length === 0 ? (
+                <Text size="sm" c="dimmed">No staff import batches recorded yet.</Text>
+              ) : (
+                <ScrollArea mah={300}>
+                  <table className="teachers-table" style={{ fontSize: '0.8rem' }}>
+                    <thead>
+                      <tr>
+                        <th>Batch</th>
+                        <th>Timestamp</th>
+                        <th>Actor</th>
+                        <th>Mode</th>
+                        <th>Policy</th>
+                        <th>Results</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {importBatches.map((b: any) => (
+                        <tr key={b.id}>
+                          <td><strong>#{b.id}</strong></td>
+                          <td>{b.created_at}</td>
+                          <td>{b.actor_username || 'admin'}</td>
+                          <td>
+                            <Badge size="xs" variant="light" color={b.import_mode === 'update' ? 'orange' : 'blue'}>
+                              {b.import_mode}
+                            </Badge>
+                          </td>
+                          <td><code>{b.error_policy}</code></td>
+                          <td>
+                            {b.import_mode === 'update'
+                              ? `${b.updated_count} updated`
+                              : `${b.imported_count} created`}
+                            {b.skipped_count > 0 ? ` · ${b.skipped_count} skipped` : ''}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </ScrollArea>
+              )}
+            </Stack>
+          </Tabs.Panel>
+        </Tabs>
+      </Modal>
 
     </div>
   );

@@ -373,14 +373,12 @@ describe('Full-System Playwright E2E Suite (Calendar, Staff Profile, Security & 
     await page.waitForSelector('text=Account Created', { timeout: 8000 });
     assert.equal(await page.getByPlaceholder('+94 77 000 0000').inputValue(), '+94 77 888 9999');
 
-    // Verify real class & subject assignments on Assignments & Past Activity tab
-    await page.locator('[role="tab"]').filter({ hasText: 'Assignments & Past Activity' }).click();
-    const assignmentsPanel = page.getByRole('tabpanel', { name: 'Assignments & Past Activity' });
+    // Verify real class & subject assignments in Responsibilities section (now stacked without tabs)
+    const assignmentsPanel = page.getByTestId('profile-responsibilities-section');
     await assignmentsPanel.getByText('Grade 8-A').first().waitFor({ state: 'visible', timeout: 6000 });
     assert.ok((await assignmentsPanel.innerText()).toUpperCase().includes('ENGLISH'));
 
-    // Switch to Email & Password Security tab inside UserProfile
-    await page.locator('[role="tab"]').filter({ hasText: 'Email & Password Security' }).click();
+    // Email & Password Security cards are directly visible on the profile page
     await page.waitForSelector('button:has-text("Update Login Email")', { timeout: 6000 });
 
     // Update login email
@@ -404,7 +402,6 @@ describe('Full-System Playwright E2E Suite (Calendar, Staff Profile, Security & 
 
     // Check personal security & account activity log via Sidebar footer profile snippet
     await page.locator('.user-snippet').click();
-    await page.locator('[role="tab"]').filter({ hasText: 'Assignments & Past Activity' }).click();
     await page.waitForSelector('text=Past Activity', { timeout: 6000 });
     const logText = await page.textContent('.app-container');
     assert.ok(logText?.includes('Email Changed'));

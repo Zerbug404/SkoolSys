@@ -16,9 +16,11 @@ import {
   Calendar,
   WifiOff,
   ArrowLeft,
-  LayoutList
+  LayoutList,
+  ClipboardCheck
 } from 'lucide-react';
 import {
+  Alert,
   Title,
   Text,
   Badge,
@@ -40,7 +42,7 @@ import {
   watchRosterAccess
 } from '../api/offlineQueue';
 import { getColomboCivilDate } from '../utils/dateUtils';
-import { canUserManageClassAttendance } from '../utils/authUtils';
+import { canUserManageClassAttendance, isUserAdmin } from '../utils/authUtils';
 import { useToast } from '../ui/useToast';
 import { LoadingState, EmptyState } from '../ui/mantine';
 import './mobileSequentialAttendance.css';
@@ -298,9 +300,14 @@ export const MobileSequentialAttendance: React.FC<Props> = ({
     [classes, selectedClassId]
   );
 
+  const isPastDateLockedForTeacher = useMemo(
+    () => selectedDate < getColomboCivilDate() && !isUserAdmin(user),
+    [selectedDate, user]
+  );
+
   const canManageSelectedClass = useMemo(
-    () => serverCanManage ?? canUserManageClassAttendance(user, selectedClassId),
-    [user, selectedClassId, serverCanManage]
+    () => (serverCanManage ?? canUserManageClassAttendance(user, selectedClassId, selectedDate)) && !isPastDateLockedForTeacher,
+    [user, selectedClassId, selectedDate, serverCanManage, isPastDateLockedForTeacher]
   );
 
   const isUnsubmitted = useMemo(() => {
@@ -528,6 +535,10 @@ export const MobileSequentialAttendance: React.FC<Props> = ({
   // Save / Submit Handler - returns Promise<boolean>
   const handleSaveAttendance = async (mode: 'draft' | 'submitted'): Promise<boolean> => {
     if (!selectedClassId || !selectedAcademicYearId || !rosterReady || loading || !students.length) return false;
+    if (isPastDateLockedForTeacher) {
+      showError(`Teachers cannot record or modify attendance for past dates (${selectedDate}). Only today (${getColomboCivilDate()}) is editable.`);
+      return false;
+    }
     if (!canManageSelectedClass) {
       showError('Read-only oversight: only the assigned class teacher or an administrator can modify this register.');
       return false;
@@ -719,7 +730,6 @@ export const MobileSequentialAttendance: React.FC<Props> = ({
         {/* Identity & Status Row */}
         <div className="msa-header-identity-row">
           <div className="msa-class-title-block">
-            <span className="msa-tracker-label">CLASS ATTENDANCE</span>
             <div className="msa-class-dropdown-wrap">
               <span className="msa-class-current-text">
                 {selectedClass?.name || 'Select Class'}
@@ -773,7 +783,7 @@ export const MobileSequentialAttendance: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Date Selector Row */}
+        {/* Date & Summary Row */}
         <div className="msa-header-date-row">
           <label className="msa-date-pill-wrapper" title="Tap to change attendance date">
             <Calendar size={13} className="msa-calendar-icon" />
@@ -792,12 +802,34 @@ export const MobileSequentialAttendance: React.FC<Props> = ({
               aria-label="Attendance Date"
             />
           </label>
+
+          {students.length > 0 && (
+            <button
+              type="button"
+              className={`msa-tool-btn msa-tool-btn--summary ${viewMode === 'summary' ? 'active' : ''}`}
+              onClick={() => setViewMode((prev) => (prev === 'summary' ? 'card' : 'summary'))}
+              aria-label={viewMode === 'summary' ? 'Switch to Cards View' : 'View Attendance Summary'}
+              aria-pressed={viewMode === 'summary'}
+              title={viewMode === 'summary' ? 'Switch to Cards View' : 'View Attendance Summary'}
+            >
+              <ClipboardCheck size={14} />
+              <span>{viewMode === 'summary' ? 'Cards' : 'Summary'}</span>
+            </button>
+          )}
         </div>
       </header>
 
       {calendarOverride && (
         <Box px="md" pt="xs">
           <CalendarOverrideBanner override={calendarOverride} mode="attendance" compact />
+        </Box>
+      )}
+
+      {isPastDateLockedForTeacher && (
+        <Box px="md" pt="xs">
+          <Alert icon={<AlertTriangle size={15} />} color="orange" variant="light" data-testid="mobile-past-attendance-locked">
+            Past-date attendance ({selectedDate}) is locked for teachers. Only today ({getColomboCivilDate()}) can be marked.
+          </Alert>
         </Box>
       )}
 
@@ -834,15 +866,6 @@ export const MobileSequentialAttendance: React.FC<Props> = ({
           {/* Student Identity Card */}
           {currentStudent && (
             <div className="msa-student-card" key={currentStudent.student_id}>
-              {/* Avatar ~64px */}
-              <div
-                className={`msa-avatar-mobile ${
-                  currentStudent.gender?.toLowerCase() === 'female' ? 'avatar-f' : 'avatar-m'
-                }`}
-              >
-                {currentStudent.calling_name?.charAt(0) || currentStudent.full_name?.charAt(0) || 'S'}
-              </div>
-
               {/* Identity Hierarchy */}
               <div className="msa-identity-block">
                 <h1 className="msa-student-calling-name">
@@ -973,10 +996,6 @@ export const MobileSequentialAttendance: React.FC<Props> = ({
                       </Button>
                     ))}
                   </div>
-
-                  <p className="msa-instruction-text">
-                    Select a status to continue roll call
-                  </p>
                 </>
               ) : (
                 <Box mt="sm" p="sm" style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', borderRadius: '8px', textAlign: 'center' }}>
@@ -1012,27 +1031,16 @@ export const MobileSequentialAttendance: React.FC<Props> = ({
                 <span>Roster</span>
               </button>
 
-              {currentIndex < students.length - 1 ? (
-                <button
-                  type="button"
-                  className="msa-step-btn msa-step-btn--next"
-                  onClick={() => setCurrentIndex((prev) => Math.min(students.length - 1, prev + 1))}
-                  aria-label="Next Student"
-                >
-                  <span>Next</span>
-                  <ChevronRight size={18} />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="msa-step-btn msa-step-btn--next"
-                  onClick={() => setViewMode('summary')}
-                  aria-label="View Attendance Summary"
-                >
-                  <span>Summary</span>
-                  <ChevronRight size={18} />
-                </button>
-              )}
+              <button
+                type="button"
+                className="msa-step-btn msa-step-btn--next"
+                disabled={currentIndex >= students.length - 1}
+                onClick={() => setCurrentIndex((prev) => Math.min(students.length - 1, prev + 1))}
+                aria-label="Next Student"
+              >
+                <span>Next</span>
+                <ChevronRight size={18} />
+              </button>
             </div>
           </div>
         </main>

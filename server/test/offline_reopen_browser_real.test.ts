@@ -140,7 +140,10 @@ it('C02/H09: real tabs clear denied mobile rosters, preserve rejected work, and 
     await first.getByRole('button', { name: 'Save Draft' }).tap();
     await waitForOfflineState(first, teacherId, true, 'pending');
     revoke();
-    const rejectedSync = responseTo(first, '/api/attendance/sync');
+    const rejectedSync = context.waitForEvent('response', {
+      predicate: response => response.url().endsWith('/api/attendance/sync') && response.request().method() === 'POST',
+      timeout: 8000
+    });
     await context.setOffline(false);
     const rejected = await rejectedSync;
     assert.equal(rejected.status(), 200);
@@ -393,7 +396,8 @@ it('H01–H03: production opens a cached roster offline and mobile taps save onl
 it('Mobile view switching preserves a correction after a real concurrency error and submits it explicitly', { timeout: 45_000 }, async () => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
   const sqlite = new DatabaseSync(fixture.dbPath);
-  const date = '2026-12-07';
+  const date = getColomboCivilDate();
+  sqlite.exec('DELETE FROM attendance_sync_receipts; DELETE FROM attendance_sessions;');
   try {
     const page = await openMobileRegister(context);
     const dateInput = page.getByLabel('Attendance Date');

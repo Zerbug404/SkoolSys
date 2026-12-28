@@ -1,16 +1,24 @@
 {
   "short_name": "SkoolSys",
-  "name": "SkoolSys - School Management System",
+  "name": "Kattankudy Central College — SkoolSys",
   "icons": [
     {
       "src": "/icon-192.png",
       "type": "image/png",
-      "sizes": "192x192"
+      "sizes": "192x192",
+      "purpose": "any"
+    },
+    {
+      "src": "/kcc-logo.png",
+      "type": "image/png",
+      "sizes": "256x256",
+      "purpose": "any"
     },
     {
       "src": "/icon-512.png",
       "type": "image/png",
-      "sizes": "512x512"
+      "sizes": "512x512",
+      "purpose": "any"
     }
   ],
   "start_url": "/",

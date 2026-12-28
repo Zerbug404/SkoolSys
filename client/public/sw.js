@@ -1,8 +1,8 @@
 importScripts('/offline-assets.js');
 
-const CACHE_PREFIX = 'skoolsys-shell-';
+const CACHE_PREFIX = 'skoolsys-shell-v2-';
 const CACHE_NAME = CACHE_PREFIX + self.SKOOLOFFLINE.version;
-const CORE = ['/', '/index.html', '/manifest.json', '/kcc-logo.png', '/favicon.svg'];
+const CORE = ['/', '/index.html', '/manifest.json', '/kcc-logo.png', '/icon-192.png', '/icon-512.png', '/favicon.ico', '/favicon.svg'];
 const PRECACHE_PATHS = new Set([...CORE, ...self.SKOOLOFFLINE.assets]);
 
 self.addEventListener('install', event => {
@@ -17,7 +17,7 @@ self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
     await Promise.all(keys.filter(key =>
-      key === 'skoolsys-v2' || (key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
+      key === 'skoolsys-v2' || key.startsWith('skoolsys-shell-') && key !== CACHE_NAME
     ).map(key => caches.delete(key)));
     await self.clients.claim();
   })());

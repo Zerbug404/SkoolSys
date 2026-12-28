@@ -597,63 +597,80 @@
   font-size: 0.85rem;
 }
 
-/* Mobile cards (hidden by default on desktop) */
+/* Mobile minimalist hairline table (hidden by default on desktop) */
 .kcc-section-mobile-cards {
   display: none;
   flex-direction: column;
-  gap: 0.75rem;
+}
+
+.kcc-sec-mobile-thead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 34px 36px 34px 44px;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.15rem;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748b;
 }
 
 .kcc-sec-mobile-card {
-  padding: 0.95rem;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 34px 36px 34px 44px;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.55rem 0.15rem;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid #f1f5f9;
+  border-radius: 0;
 }
 
-.kcc-sec-mobile-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.75rem;
-  margin-bottom: 0.75rem;
+.kcc-sec-mobile-card:last-child {
+  border-bottom: none;
+  padding-bottom: 0.15rem;
+}
+
+.kcc-sec-mobile-main {
+  min-width: 0;
 }
 
 .kcc-sec-mobile-title {
-  font-size: 0.9rem;
-  font-weight: 700;
+  font-size: 0.82rem;
+  font-weight: 600;
   color: #0f172a;
+  line-height: 1.25;
 }
 
 .kcc-sec-mobile-sub {
-  font-size: 0.75rem;
+  font-size: 0.69rem;
   color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
 }
 
-.kcc-sec-mobile-stats {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 0.5rem;
-  padding-top: 0.65rem;
-  border-top: 1px solid #e2e8f0;
-}
-
-.kcc-sec-mobile-stat {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-}
-
-.kcc-sec-stat-label {
-  font-size: 0.7rem;
-  color: #64748b;
-  text-transform: uppercase;
+.kcc-sec-col-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .kcc-sec-stat-val {
-  font-size: 0.9rem;
-  font-weight: 700;
+  font-size: 0.825rem;
+  font-weight: 600;
   color: #0f172a;
+}
+
+.kcc-sec-mobile-badge {
+  white-space: nowrap;
+  flex-shrink: 0;
+  display: inline-block;
+  font-size: 0.68rem;
+  padding: 0.1rem 0.35rem;
 }
 
 /* --------------------------------------------------------------------------
@@ -768,6 +785,20 @@
   gap: 0.65rem;
 }
 
+.kcc-inactive-main {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.kcc-inactive-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+}
+
 .kcc-inactive-icon-wrap {
   width: 44px;
   height: 44px;
@@ -817,9 +848,9 @@
 }
 
 .kcc-activity-user-initial {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
   background: #f1f5f9;
   border: 1px solid #e2e8f0;
   display: flex;
@@ -827,7 +858,7 @@
   justify-content: center;
   font-size: 0.75rem;
   font-weight: 700;
-  color: #334155;
+  color: #475569;
   flex-shrink: 0;
 }
 
@@ -1096,17 +1127,20 @@
 /* Small Tablet & Phablet (768px and below) */
 @media (max-width: 768px) {
   .kcc-dashboard {
-    gap: 1.15rem;
+    gap: 0.9rem;
+    padding: 0 0.25rem 1.75rem;
   }
 
   .kcc-dash-header-main {
     flex-direction: column;
     align-items: flex-start;
+    gap: 0.65rem;
   }
 
   .kcc-dash-header-actions {
     width: 100%;
     justify-content: flex-start;
+    gap: 0.5rem;
   }
 
   .kcc-table-container {
@@ -1119,6 +1153,8 @@
 
   .kcc-sh-kpi-row {
     grid-template-columns: repeat(2, 1fr);
+    gap: 0.65rem;
+    padding: 0.7rem 0;
   }
 
   .kcc-sh-kpi-row > :nth-child(5):last-child {
@@ -1134,39 +1170,259 @@
 
   .kcc-header-button-group .btn {
     flex: 1 1 auto;
-    min-height: 44px;
+    min-height: 40px;
     justify-content: center;
   }
 }
 
-/* Mobile (480px and below) */
-@media (max-width: 480px) {
-  .kcc-kpi-grid {
-    grid-template-columns: 1fr;
+/* Mobile Compact Layout (640px and below — keeps 2x2 KPI grid & minimizes scroll) */
+@media (max-width: 640px) {
+  .kcc-dashboard {
+    gap: 0.7rem;
+  }
+
+  .kcc-dash-header {
+    gap: 0.45rem;
+    padding-bottom: 0.1rem;
   }
 
   .kcc-dash-title {
-    font-size: 1.35rem;
+    font-size: 1.25rem;
+  }
+
+  .kcc-dash-subtitle,
+  .kcc-kpi-meta,
+  .kcc-card-subtitle,
+  .kcc-inactive-desc,
+  .kcc-btn-hide-mobile {
+    display: none;
+  }
+
+  .kcc-dash-header-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0.5rem;
+    align-items: stretch;
+  }
+
+  .kcc-dash-date-pill,
+  .kcc-dash-primary-btn {
+    width: 100%;
+    justify-content: center;
+    min-height: 36px;
+    box-sizing: border-box;
+  }
+
+  .kcc-dash-view-switcher {
+    grid-column: 1 / -1;
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    box-sizing: border-box;
+  }
+
+  .kcc-dash-view-btn {
+    width: 100%;
+    text-align: center;
+    justify-content: center;
+  }
+
+  .kcc-dash-date-pill,
+  .kcc-dash-primary-btn,
+  .kcc-dash-view-btn {
+    font-size: 0.75rem;
+    padding: 0.35rem 0.6rem;
+    min-height: 34px;
+  }
+
+  /* Compact 2x2 KPI Cards */
+  .kcc-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem;
+  }
+
+  .kcc-kpi-card {
+    padding: 0.65rem 0.75rem;
+    min-height: 0;
+    border-radius: 8px;
+  }
+
+  .kcc-kpi-header {
+    margin-bottom: 0.25rem;
+    gap: 0.35rem;
+  }
+
+  .kcc-kpi-label {
+    font-size: 0.72rem;
+    line-height: 1.2;
+  }
+
+  .kcc-kpi-icon-wrap {
+    width: 22px;
+    height: 22px;
+  }
+
+  .kcc-kpi-value {
+    font-size: 1.25rem;
+  }
+
+  .kcc-kpi-denom {
+    font-size: 0.75rem;
+  }
+
+  .kcc-kpi-progress-track {
+    margin-top: 0.35rem;
+  }
+
+  /* Compact Sections & Card Headers */
+  .kcc-section-attendance-panel,
+  .kcc-classroom-preview-panel,
+  .kcc-activity-section,
+  .kcc-sh-supervisory-card,
+  .kcc-homeroom-card,
+  .kcc-teacher-cockpit-card {
+    padding: 0.75rem 0.85rem;
+    border-radius: 9px;
+  }
+
+  .kcc-section-heading,
+  .kcc-card-title {
+    font-size: 0.925rem;
+  }
+
+  .kcc-card-header {
+    margin-bottom: 0.6rem;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .kcc-link-btn,
+  .kcc-attention-action-btn,
+  .kcc-inactive-cta {
+    padding: 0.3rem 0.55rem;
+    min-height: 30px;
+    gap: 0.25rem;
+  }
+
+  /* Compact Attention Items (keep horizontal pill layout) */
+  .kcc-attention-section {
+    gap: 0.45rem;
   }
 
   .kcc-attention-item {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.65rem;
+    padding: 0.6rem 0.75rem;
+    gap: 0.6rem;
   }
 
-  .kcc-attention-action-btn {
-    align-self: flex-start;
+  .kcc-attention-item-title {
+    font-size: 0.8rem;
   }
 
+  .kcc-attention-item-desc {
+    font-size: 0.73rem;
+    line-height: 1.3;
+  }
+
+  /* Minimalist Section Rows */
+  .kcc-section-mobile-cards {
+    gap: 0;
+  }
+
+  .kcc-sec-mobile-card {
+    padding: 0.5rem 0.1rem;
+  }
+
+  .kcc-sec-mobile-title {
+    font-size: 0.8rem;
+  }
+
+  .kcc-sec-mobile-sub {
+    font-size: 0.68rem;
+  }
+
+  .kcc-sec-stat-val {
+    font-size: 0.8rem;
+  }
+
+  /* Compact Classroom Status Preview (both Active 2x2 and Outside Hours row) */
   .kcc-walkthrough-counts-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
   }
 
+  .kcc-walkthrough-count-card {
+    padding: 0.55rem 0.65rem;
+  }
+
+  .kcc-walkthrough-count-val {
+    font-size: 1.15rem;
+  }
+
+  .kcc-walkthrough-count-label {
+    font-size: 0.7rem;
+  }
+
+  .kcc-classroom-inactive-view {
+    flex-direction: row;
+    justify-content: space-between;
+    text-align: left;
+    padding: 0.45rem 0.25rem;
+    gap: 0.6rem;
+  }
+
+  .kcc-inactive-main {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.6rem;
+    min-width: 0;
+  }
+
+  .kcc-inactive-copy {
+    align-items: flex-start;
+  }
+
+  .kcc-inactive-icon-wrap {
+    width: 34px;
+    height: 34px;
+    flex-shrink: 0;
+  }
+
+  .kcc-inactive-title {
+    font-size: 0.85rem;
+  }
+
+  /* Compact Activity Feed */
+  .kcc-activity-feed {
+    gap: 0.25rem;
+  }
+
+  .kcc-activity-item {
+    padding: 0.42rem 0.35rem;
+    gap: 0.55rem;
+  }
+
+  .kcc-activity-user-initial {
+    width: 24px;
+    height: 24px;
+  }
+
+  .kcc-activity-primary-line {
+    font-size: 0.78rem;
+  }
+
+  .kcc-activity-meta-line {
+    font-size: 0.68rem;
+  }
+}
+
+/* Narrow Phone Action Stacking (480px and below) */
+@media (max-width: 480px) {
   .kcc-homeroom-item {
     flex-direction: column;
     align-items: stretch;
-    gap: 0.75rem;
+    gap: 0.6rem;
+    padding: 0.75rem;
   }
 
   .kcc-homeroom-item > div:last-child,
@@ -1174,13 +1430,13 @@
     width: 100%;
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: 0.45rem;
   }
 
   .kcc-homeroom-item > div:last-child .btn,
   .kcc-teacher-actions-bar .btn {
     width: 100%;
-    min-height: 44px;
+    min-height: 40px;
     justify-content: center;
   }
 }
@@ -1288,9 +1544,18 @@
 
 [data-theme='dark'] .kcc-data-table th,
 [data-theme='dark'] .kcc-data-table td,
-[data-theme='dark'] .kcc-sec-mobile-stats,
+[data-theme='dark'] .kcc-sec-mobile-thead,
+[data-theme='dark'] .kcc-sec-mobile-card,
 [data-theme='dark'] .kcc-sh-kpi-row {
   border-color: var(--border-color);
+}
+
+[data-theme='dark'] .kcc-sec-mobile-card {
+  background: transparent;
+}
+
+[data-theme='dark'] .kcc-sec-mobile-thead {
+  color: var(--text-muted);
 }
 
 [data-theme='dark'] .kcc-data-table tr:hover td,

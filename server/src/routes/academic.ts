@@ -21,6 +21,11 @@ import {
 } from '../services/studentEnrollmentService.js';
 import { getActiveStaffAuthorizations } from '../services/academicAuthorizationService.js';
 import { getEnrichedStaffRecord } from '../services/staffService.js';
+import {
+  StaffBulkError,
+  buildStaffExportCsv,
+  getStaffExportCapability
+} from '../services/staffBulkService.js';
 
 const router = Router();
 
@@ -1517,6 +1522,66 @@ router.get('/staff', requireAuth, (req, res) => {
     .filter((item): item is NonNullable<typeof item> => item !== null);
 
   res.json({ staff, teachers: staff });
+});
+
+router.get('/staff/export-capabilities', requireAuth, (req, res) => {
+  const cap = getStaffExportCapability(req.user!);
+  res.json({
+    canExportFull: cap.canExportFull,
+    canExportBasicRoster: cap.canExportBasicRoster,
+    roleSummary: cap.roleSummary
+  });
+});
+
+router.get('/staff/export', requireAuth, (req, res) => {
+  try {
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+    const role = typeof req.query.role === 'string' ? req.query.role : undefined;
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const sectionId =
+      req.query.sectionId !== undefined &&
+      String(req.query.sectionId).trim() !== '' &&
+      String(req.query.sectionId) !== 'all'
+        ? Number(req.query.sectionId)
+        : undefined;
+    const scope = typeof req.query.scope === 'string' ? req.query.scope : undefined;
+    const format = typeof req.query.format === 'string' ? req.query.format : undefined;
+
+    const result = buildStaffExportCsv({
+      user: req.user!,
+      search,
+      role,
+      status,
+      sectionId,
+      scope,
+      format
+    });
+
+    logAudit(
+      req.user!.id,
+      req.user!.username,
+      'STAFF_CSV_EXPORT',
+      'staff',
+      null,
+      {
+        exportScope: result.exportScope,
+        exportFormat: result.exportFormat,
+        exportedCount: result.exportedCount,
+        filters: { search: search || null, role: role || null, status: status || null, sectionId: sectionId ?? null }
+      },
+      req.ip || '127.0.0.1'
+    );
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+    res.status(200).send(result.csv);
+  } catch (err: any) {
+    if (err instanceof StaffBulkError) {
+      res.status(err.status).json({ error: err.message, code: err.code });
+      return;
+    }
+    res.status(500).json({ error: err.message || 'Failed to export staff CSV.' });
+  }
 });
 
 router.get('/staff/:id', requireAuth, (req, res) => {

@@ -62,9 +62,21 @@ export const AuditLogs: React.FC = () => {
             <option value="USER_LOGIN">User Logins</option>
             <option value="STUDENT_CREATE">Student Admissions</option>
             <option value="STUDENT_UPDATE">Student Updates</option>
+            <option value="STUDENT_CSV_IMPORT">Student CSV Imports</option>
+            <option value="STUDENT_CSV_EXPORT">Student CSV Exports</option>
             <option value="ATTENDANCE_SUBMIT">Attendance Submissions</option>
             <option value="MARKS_SUBMIT">Marks Entries</option>
-            <option value="BACKUP_EXPORT">Backup Exports</option>
+            <option value="STAFF_BULK_IMPORT">Staff CSV Imports</option>
+            <option value="STAFF_BULK_UPDATE">Staff CSV Updates</option>
+            <option value="STAFF_CSV_EXPORT">Staff CSV Exports</option>
+            <option value="BACKUP_EXPORT">Backup Exports (JSON)</option>
+            <option value="DAILY_BACKUP_CREATED">Daily Backups Created</option>
+            <option value="MASTER_BACKUP_UPDATED">Master Backups Updated</option>
+            <option value="CATCHUP_BACKUP_CREATED">Catch-Up Backups Created</option>
+            <option value="BACKUP_RETENTION_PRUNE">Backup Storage Pruned</option>
+            <option value="BACKUP_POLICY_UPDATE">Backup Policy Changes</option>
+            <option value="BACKUP_FILE_DOWNLOAD">Backup File Downloads</option>
+            <option value="BACKUP_FILE_DELETE">Backup Files Deleted</option>
             <option value="BACKUP_RESTORE">Backup Restores</option>
           </select>
         </div>

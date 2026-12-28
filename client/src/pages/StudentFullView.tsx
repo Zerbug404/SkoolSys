@@ -163,8 +163,15 @@ const AttendanceContributionHeatmap: React.FC<HeatmapProps> = ({
             <div className="att-contrib-kpi-label-row">
               <span className="att-contrib-kpi-label">Attendance Rate</span>
               <span
-                className={`badge ${rate === null ? '' : rate >= 80 ? 'badge-present' : 'badge-absent'}`}
-                style={{ fontSize: '0.68rem', fontWeight: 700, padding: '0.1rem 0.45rem', textTransform: 'capitalize' }}
+                className="att-contrib-kpi-standing"
+                style={{
+                  color:
+                    rate === null
+                      ? 'var(--text-muted, #64748b)'
+                      : rate >= 80
+                      ? 'var(--present, #059669)'
+                      : 'var(--absent, #dc2626)'
+                }}
               >
                 {rate === null ? 'Unassessed' : rate >= 80 ? 'Good Standing' : 'Needs Attention'}
               </span>

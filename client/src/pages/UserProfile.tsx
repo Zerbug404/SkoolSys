@@ -16,7 +16,6 @@ import {
   BookOpen
 } from 'lucide-react';
 import {
-  Tabs,
   Card,
   Group,
   Stack,
@@ -24,7 +23,6 @@ import {
   PasswordInput,
   Textarea,
   Button,
-  Badge,
   Text,
   Title,
   Paper,
@@ -120,17 +118,6 @@ export const UserProfile: React.FC<UserProfileProps> = ({
   onNavigate
 }) => {
   const toast = useToast();
-  const [activeTab, setActiveTab] = useState<string | null>(() => {
-    const requested = sessionStorage.getItem('skoolsys_profile_subtab');
-    if (requested) {
-      sessionStorage.removeItem('skoolsys_profile_subtab');
-      if (requested === 'session') return 'responsibilities';
-      if (['details', 'security', 'responsibilities'].includes(requested)) {
-        return requested;
-      }
-    }
-    return 'details';
-  });
   const [freshUser, setFreshUser] = useState<any>(user);
   const [loadingFresh, setLoadingFresh] = useState<boolean>(false);
   const [savingProfile, setSavingProfile] = useState<boolean>(false);
@@ -139,7 +126,6 @@ export const UserProfile: React.FC<UserProfileProps> = ({
 
   const cleanFullName =
     cleanStaffDisplayName(freshUser?.full_name) || freshUser?.username || 'Faculty Member';
-  const userInitial = cleanFullName.charAt(0)?.toUpperCase() || 'U';
   const isAdmin = isUserAdmin(freshUser);
   const isSectionHead = isUserSectionHead(freshUser);
   const isClassTeacher = isUserClassTeacher(freshUser);
@@ -233,13 +219,21 @@ export const UserProfile: React.FC<UserProfileProps> = ({
   useEffect(() => {
     let active = true;
 
-    const handleSubTabEvent = (evt: Event) => {
-      const target = (evt as CustomEvent<string>).detail;
-      if (target === 'session') {
-        setActiveTab('responsibilities');
-      } else if (['details', 'security', 'responsibilities'].includes(target)) {
-        setActiveTab(target);
+    const scrollToSection = (sectionKey: string) => {
+      const normalized = sectionKey === 'session' ? 'responsibilities' : sectionKey;
+      if (['details', 'security', 'responsibilities'].includes(normalized)) {
+        document.getElementById(`profile-${normalized}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
+    };
+
+    const requested = sessionStorage.getItem('skoolsys_profile_subtab');
+    if (requested) {
+      sessionStorage.removeItem('skoolsys_profile_subtab');
+      setTimeout(() => scrollToSection(requested), 60);
+    }
+
+    const handleSubTabEvent = (evt: Event) => {
+      scrollToSection((evt as CustomEvent<string>).detail);
     };
     window.addEventListener('skoolsys:profile-tab', handleSubTabEvent);
 
@@ -381,42 +375,32 @@ export const UserProfile: React.FC<UserProfileProps> = ({
         {/* Clean White Profile Header & Login Meta Summary */}
         <Paper withBorder p="lg" radius="lg" shadow="xs" mb="lg">
           <Group justify="space-between" align="center" wrap="wrap" gap="md">
-            <Group gap="md" align="center" wrap="wrap">
-              <div
-                style={{
-                  width: 52,
-                  height: 52,
-                  borderRadius: '50%',
-                  backgroundColor: '#1e3a8a',
-                  color: '#ffffff',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: '1.25rem',
-                  fontWeight: 700,
-                  flexShrink: 0
-                }}
-              >
-                {userInitial}
-              </div>
-
-              <div>
-                <Group gap="xs" wrap="wrap" align="center">
-                  <Title order={3} style={{ margin: 0, fontWeight: 700 }}>
-                    {cleanFullName}
-                  </Title>
-                  <Badge color={freshUser?.is_active ? 'green' : 'red'} variant="light" size="sm">
-                    {freshUser?.is_active ? 'Active Staff' : 'Inactive'}
-                  </Badge>
-                  <Badge color="indigo" variant="light" size="sm">
-                    {roleDisplay}
-                  </Badge>
-                </Group>
-                <Text size="sm" c="dimmed" mt={2}>
-                  {freshUser?.staff_profile?.staff_id || freshUser?.username} &middot; {freshUser?.email}
+            <div>
+              <Group gap="xs" wrap="wrap" align="center">
+                <Title order={3} style={{ margin: 0, fontWeight: 700 }}>
+                  {cleanFullName}
+                </Title>
+                <Text
+                  component="span"
+                  size="xs"
+                  fw={700}
+                  c={freshUser?.is_active ? 'var(--present, #059669)' : 'var(--absent, #dc2626)'}
+                >
+                  {freshUser?.is_active ? 'Active Staff' : 'Inactive'}
                 </Text>
-              </div>
-            </Group>
+                <Text
+                  component="span"
+                  size="xs"
+                  fw={700}
+                  style={{ color: 'var(--primary, #2563eb)' }}
+                >
+                  {roleDisplay}
+                </Text>
+              </Group>
+              <Text size="sm" c="dimmed" mt={2}>
+                {freshUser?.staff_profile?.staff_id || freshUser?.username} &middot; {freshUser?.email}
+              </Text>
+            </div>
 
             <Button
               variant="default"
@@ -445,24 +429,12 @@ export const UserProfile: React.FC<UserProfileProps> = ({
           </SimpleGrid>
         </Paper>
 
-        {/* Profile Navigation Tabs */}
-        <Tabs value={activeTab} onChange={setActiveTab} variant="outline" radius="md">
-          <Tabs.List style={{ marginBottom: '1.25rem', backgroundColor: 'var(--bg-surface, #fff)', overflowX: 'auto', flexWrap: 'nowrap' }}>
-            <Tabs.Tab value="details" leftSection={<User size={16} />}>
-              Profile &amp; Contact
-            </Tabs.Tab>
-            <Tabs.Tab value="security" leftSection={<Key size={16} />}>
-              Email &amp; Password Security
-            </Tabs.Tab>
-            <Tabs.Tab value="responsibilities" leftSection={<Layers size={16} />}>
-              Assignments &amp; Past Activity
-            </Tabs.Tab>
-          </Tabs.List>
-
+        {/* Stacked Profile Sections (no redundant tab bar) */}
+        <Stack gap="lg">
           {/* ================================================================ */}
-          {/* TAB 1: PROFILE & CONTACT DETAILS                                 */}
+          {/* SECTION 1: PROFILE & CONTACT DETAILS                             */}
           {/* ================================================================ */}
-          <Tabs.Panel value="details">
+          <div id="profile-details">
             <Paper p="lg" radius="md" withBorder style={{ position: 'relative' }}>
               <LoadingOverlay visible={loadingFresh || savingProfile} />
 
@@ -470,10 +442,10 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                 <Stack gap="md">
                   <div>
                     <Text fw={600} size="md">
-                      Staff Details
+                      Profile &amp; Contact
                     </Text>
                     <Text size="xs" c="dimmed">
-                      Update your display name, contact phone number, or role description. Use Email &amp; Password Security to change login credentials.
+                      Update your display name, contact phone number, or role description.
                     </Text>
                   </div>
                   <Divider />
@@ -549,12 +521,12 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                 </Stack>
               </form>
             </Paper>
-          </Tabs.Panel>
+          </div>
 
           {/* ================================================================ */}
-          {/* TAB 2: EMAIL & PASSWORD SECURITY MANAGEMENT                      */}
+          {/* SECTION 2: EMAIL & PASSWORD SECURITY MANAGEMENT                  */}
           {/* ================================================================ */}
-          <Tabs.Panel value="security">
+          <div id="profile-security">
             {freshUser?.authProvider === 'google' ? (
               <Stack gap="lg">
                 <Paper p="lg" radius="md" withBorder>
@@ -568,9 +540,9 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                           Signed in with Google: <strong>{freshUser?.authEmail || freshUser?.email}</strong>
                         </Text>
                       </div>
-                      <Badge color="blue" variant="light" size="sm">
+                      <Text component="span" size="xs" fw={700} c="var(--primary, #2563eb)">
                         Managed by Google
-                      </Badge>
+                      </Text>
                     </Group>
                     <Divider />
                     <Text size="sm" c="dimmed">
@@ -582,7 +554,9 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                         {freshUser.linked_accounts.map((acc: any) => (
                           <Group key={acc.link_id} justify="space-between">
                             <Text size="sm">{acc.email_snapshot || acc.display_name || `Account #${acc.account_id}`}</Text>
-                            <Badge size="xs" variant="outline">{acc.provider}</Badge>
+                            <Text component="span" size="xs" fw={700} tt="uppercase" c="var(--primary, #2563eb)">
+                              {acc.provider}
+                            </Text>
                           </Group>
                         ))}
                       </Stack>
@@ -606,9 +580,9 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                           Current login email: <strong>{freshUser?.email}</strong>
                         </Text>
                       </div>
-                      <Badge color="indigo" variant="light" size="sm">
+                      <Text component="span" size="xs" fw={600} c="var(--primary, #2563eb)">
                         Last updated: {formatMetaTimestamp(freshUser?.email_updated_at, 'Never changed')}
-                      </Badge>
+                      </Text>
                     </Group>
                     <Divider />
 
@@ -671,9 +645,9 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                           Ensure your account uses a strong password to protect confidential student registers.
                         </Text>
                       </div>
-                      <Badge color="teal" variant="light" size="sm">
+                      <Text component="span" size="xs" fw={600} c="var(--present, #059669)">
                         Last changed: {formatMetaTimestamp(freshUser?.password_changed_at, 'Initial credential')}
-                      </Badge>
+                      </Text>
                     </Group>
                     <Divider />
 
@@ -762,12 +736,12 @@ export const UserProfile: React.FC<UserProfileProps> = ({
               </Paper>
             </Stack>
             )}
-          </Tabs.Panel>
+          </div>
 
           {/* ================================================================ */}
-          {/* TAB 3: ACADEMIC RESPONSIBILITIES, ASSIGNMENTS & HISTORY          */}
+          {/* SECTION 3: ACADEMIC RESPONSIBILITIES, ASSIGNMENTS & HISTORY      */}
           {/* ================================================================ */}
-          <Tabs.Panel value="responsibilities">
+          <div id="profile-responsibilities" data-testid="profile-responsibilities-section">
             <Stack gap="lg">
               {isAdmin && (
                 <Card withBorder padding="md" radius="sm">
@@ -776,9 +750,9 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                     <Text fw={600} size="sm">
                       School Administration & System Ownership
                     </Text>
-                    <Badge color="blue" variant="light" size="sm">
+                    <Text component="span" size="xs" fw={700} c="var(--primary, #2563eb)">
                       Full Institutional Authority
-                    </Badge>
+                    </Text>
                   </Group>
                   <Text size="xs" c="dimmed" mb="md">
                     As the Principal / School Administrator, you have authority across institutional metadata, yearly calendar overrides, faculty assignments, student admissions, attendance oversight, and audit logs.
@@ -823,9 +797,9 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                     <Text fw={600} size="sm">
                       Section Head Academic Supervision
                     </Text>
-                    <Badge color="grape" variant="light" size="sm">
+                    <Text component="span" size="xs" fw={700} style={{ color: '#7c3aed' }}>
                       Sectional Head
-                    </Badge>
+                    </Text>
                   </Group>
 
                   {assignedSectionsList.length > 0 ? (
@@ -837,9 +811,9 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                               {sec.name}
                             </Text>
                             {sec.assigned_at && (
-                              <Badge size="xs" variant="light" color="grape">
+                              <Text component="span" size="xs" fw={600} style={{ color: '#7c3aed' }}>
                                 Assigned {formatCivilDateDisplay(sec.assigned_at)}
-                              </Badge>
+                              </Text>
                             )}
                           </Group>
                           <Text size="xs" c="dimmed">
@@ -875,9 +849,9 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                     <Text fw={600} size="sm">
                       Homeroom Class Teacher Responsibilities
                     </Text>
-                    <Badge color="green" variant="light" size="sm">
+                    <Text component="span" size="xs" fw={700} c="var(--present, #059669)">
                       Class Teacher
-                    </Badge>
+                    </Text>
                   </Group>
                   <Text size="xs" c="dimmed" mb="md">
                     You are authorized to manage daily student attendance and maintain the roll-call register for your assigned homeroom classes.
@@ -892,9 +866,9 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                               {cls.name}
                             </Text>
                             {cls.is_primary_class_teacher === 1 && (
-                              <Badge size="xs" color="green" variant="light">
+                              <Text component="span" size="xs" fw={700} c="var(--present, #059669)">
                                 Primary
-                              </Badge>
+                              </Text>
                             )}
                           </Group>
                           <Text size="xs" c="dimmed">
@@ -937,10 +911,11 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                     </Text>
                   </Group>
                   <Group gap="xs" wrap="wrap">
-                    {assignedSubjectsList.map((sub: any) => (
-                      <Badge key={sub.assignment_id} color="gray" variant="outline" size="md">
+                    {assignedSubjectsList.map((sub: any, idx: number) => (
+                      <Text key={sub.assignment_id} component="span" size="xs" fw={600} c="dimmed">
                         {sub.class_name}: {sub.subject_name} ({sub.subject_code})
-                      </Badge>
+                        {idx < assignedSubjectsList.length - 1 ? ' •' : ''}
+                      </Text>
                     ))}
                   </Group>
                 </Card>
@@ -991,9 +966,9 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                       Past Activity
                     </Text>
                   </Group>
-                  <Badge color="blue" variant="light" size="sm">
+                  <Text component="span" size="xs" fw={700} c="var(--primary, #2563eb)">
                     Latest {recentActivityList.length} events
-                  </Badge>
+                  </Text>
                 </Group>
                 <Divider mb="md" />
 
@@ -1026,9 +1001,14 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                                 </Text>
                               </Table.Td>
                               <Table.Td>
-                                <Badge color={meta.color} variant="light" size="xs">
+                                <Text
+                                  component="span"
+                                  size="xs"
+                                  fw={600}
+                                  c={meta.color === 'gray' ? 'dimmed' : meta.color}
+                                >
                                   {meta.label}
-                                </Badge>
+                                </Text>
                               </Table.Td>
                               <Table.Td>
                                 <Text size="xs" c="dimmed">
@@ -1053,8 +1033,8 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                 )}
               </Paper>
             </Stack>
-          </Tabs.Panel>
-        </Tabs>
+          </div>
+        </Stack>
       </div>
     </PageContainer>
   );

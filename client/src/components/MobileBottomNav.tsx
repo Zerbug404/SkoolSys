@@ -6,7 +6,7 @@ import {
   Activity,
   FileSpreadsheet,
   Menu,
-  UserCircle
+  User
 } from 'lucide-react';
 import './mobileBottomNav.css';
 import { isUserAdmin, isUserSectionHead } from '../utils/authUtils';
@@ -124,7 +124,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
               onClick={() => onNavigate('profile')}
               aria-current={currentTab === 'profile' ? 'page' : undefined}
             >
-              <UserCircle size={20} aria-hidden="true" />
+              <User size={20} aria-hidden="true" />
               <span>Profile</span>
             </button>
           )}

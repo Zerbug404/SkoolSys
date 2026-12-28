@@ -1,3 +1,5 @@
+import { getColomboCivilDate } from './dateUtils';
+
 /**
  * Institutional Authentication & Authorization Utility Helpers (Strict 4-Role Model)
  */
@@ -35,10 +37,12 @@ export function isUserClassTeacher(user: any): boolean {
  */
 export function canUserManageClassAttendance(
   user: any,
-  classId: number | null | undefined
+  classId: number | null | undefined,
+  dateStr?: string | null
 ): boolean {
   if (!user || !classId) return false;
   if (isUserAdmin(user)) return true;
+  if (dateStr && dateStr < getColomboCivilDate()) return false;
   const targetId = Number(classId);
   if (Array.isArray(user.classTeacherClassIds) && user.classTeacherClassIds.map(Number).includes(targetId)) {
     return true;

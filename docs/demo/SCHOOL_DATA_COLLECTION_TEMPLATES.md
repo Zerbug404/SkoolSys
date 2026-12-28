@@ -35,25 +35,26 @@ To configure SkoolSys 2.0 for live school operations, the following data sets mu
 
 | Column Header | Data Type | Required | Description / Format Rules | Example Value |
 | :--- | :--- | :---: | :--- | :--- |
-| `admission_no` | Text | **Yes** | Unique school admission identifier. | `14145/2024/001` |
+| `index_no` (or `admission_no`) | Text | **Yes** | Unique 5-digit student index number (leading zeros preserved). | `00125` |
 | `full_name` | Text | **Yes** | Full official name as registered on birth certificate. | `Mohamed Akram Ilham` |
-| `calling_name` | Text | **Yes** | Everyday name used in class register. | `Akram` |
+| `name_with_initials` | Text | No | Name with initials (auto-derived if omitted). | `M.A. Ilham` |
 | `dob` | Date | **Yes** | Date of birth in `YYYY-MM-DD` format. | `2010-06-15` |
-| `gender` | Text | **Yes** | `Male` (Consistent with MoE Boys' school classification). | `Male` |
+| `gender` | Text | **Yes** | Strictly `Male` or `Female`. | `Male` |
 | `address` | Text | **Yes** | Residential address in Kattankudy / Batticaloa. | `No. 45, Beach Road, New Kattankudy 06` |
+| `class_name` | Text | **Yes** | Exact class allocation name in the active academic year. | `Grade 11-A` |
 | `guardian_name` | Text | **Yes** | Full name of primary parent or legal guardian. | `M. H. Mohamed Ilham` |
-| `guardian_relation` | Text | **Yes** | Relationship: `Father`, `Mother`, `Guardian`. | `Father` |
-| `guardian_phone` | Text | **Yes** | Primary Sri Lankan mobile phone (`07XXXXXXXX`). | `0771234567` |
-| `guardian_email` | Text | No | Email address for digital notifications. | `ilham.family@example.com` |
-| `emergency_contact`| Text | **Yes** | Secondary emergency telephone number. | `0712345678` |
-| `enrolled_class` | Text | **Yes** | Initial class allocation. | `Grade 11-A` |
+| `guardian_relation` | Text | No | Relationship: `Father`, `Mother`, `Guardian` (defaults to `Father`). | `Father` |
+| `guardian_occupation` | Text | No | Guardian occupation. | `Businessman` |
+| `phone_1` (or `guardian_phone`) | Text | **Yes** | Primary telephone number (7–15 digits). | `0771234567` |
+| `phone_2` (or `guardian_phone_2`) | Text | No | Secondary emergency telephone number. | `0712345678` |
+| `email` (or `guardian_email`) | Text | No | Email address for digital notifications. | `ilham.family@example.com` |
 
 ### Sample CSV Records
 ```csv
-admission_no,full_name,calling_name,dob,gender,address,guardian_name,guardian_relation,guardian_phone,guardian_email,emergency_contact,enrolled_class
-14145/2024/001,Kasun Malinda Ranasinghe,Kasun,2012-03-14,Male,"No. 12, Beach Road, New Kattankudy 06",Sunil Ranasinghe,Father,0771234567,sunil.r@example.com,0771234567,Grade 8-A
-14145/2021/042,Mohamed Akram Ilham,Akram,2010-06-15,Male,"No. 45, Main Street, Kattankudy 03",M. H. Mohamed Ilham,Father,0779876543,akram.parent@example.com,0779876543,Grade 11-A
-14145/2020/018,Mohamed Irfan Shakaf,Irfan,2008-09-21,Male,"No. 88, Rest House Road, Kattankudy 01",A. L. Shakaf,Father,0714567890,shakaf@example.com,0714567890,Grade 12-Science
+index_no,full_name,name_with_initials,dob,gender,address,class_name,guardian_name,guardian_relation,guardian_occupation,phone_1,phone_2,email
+00125,Kasun Malinda Ranasinghe,K.M. Ranasinghe,2012-03-14,Male,"No. 12, Beach Road, New Kattankudy 06",Grade 8-A,Sunil Ranasinghe,Father,Teacher,0771234567,,sunil.r@example.com
+16042,Mohamed Akram Ilham,M.A. Ilham,2010-06-15,Male,"No. 45, Main Street, Kattankudy 03",Grade 11-A,M. H. Mohamed Ilham,Father,Businessman,0779876543,0712345678,akram.parent@example.com
+16018,Mohamed Irfan Shakaf,M.I. Shakaf,2008-09-21,Male,"No. 88, Rest House Road, Kattankudy 01",Grade 12-Science,A. L. Shakaf,Father,Engineer,0714567890,,shakaf@example.com
 ```
 
 ---

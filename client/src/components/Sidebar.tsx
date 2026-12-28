@@ -12,7 +12,7 @@ import {
   ChevronRight,
   Activity,
   Settings,
-  UserCircle,
+  User,
   UserCheck
 } from 'lucide-react';
 import { Tooltip } from '@mantine/core';
@@ -68,7 +68,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const navClass = (tab: string) => `nav-item ${currentTab === tab ? 'active' : ''}`;
 
   const cleanFullName = user?.full_name?.replace(/^DEMO ONLY:\s*/i, '').replace(/\s*\([^)]*\)/g, '').trim() || 'Faculty Member';
-  const userInitial = cleanFullName.charAt(0)?.toUpperCase() || 'U';
   const authorizations = user?.authorizations || [];
   const roleDisplay = authorizations.some((entry: any) => entry.auth_role === 'principal')
     ? 'Principal'
@@ -300,7 +299,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             data-tooltip="My Profile"
             title={isCollapsed ? 'My Profile' : undefined}
           >
-            <UserCircle size={18} aria-hidden="true" />
+            <User size={18} aria-hidden="true" />
             <span className="nav-item-label">My Profile</span>
           </button>
         </nav>
@@ -320,19 +319,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
             aria-label="View user profile & settings"
             title="View personal profile and security settings"
           >
-            <Tooltip
-              label={`Profile: ${cleanFullName} (${roleDisplay})`}
-              position="right"
-              disabled={!isCollapsed}
-              withArrow
-            >
-              <div
-                className="user-avatar"
-                title={`${cleanFullName} (${roleDisplay})`}
+            {isCollapsed && (
+              <Tooltip
+                label={`Profile: ${cleanFullName} (${roleDisplay})`}
+                position="right"
+                withArrow
               >
-                {userInitial}
-              </div>
-            </Tooltip>
+                <span
+                  className="user-collapsed-icon"
+                  title={`${cleanFullName} (${roleDisplay})`}
+                >
+                  <User size={18} aria-hidden="true" />
+                </span>
+              </Tooltip>
+            )}
 
             <div className="user-details">
               <div className="user-name" title={cleanFullName}>

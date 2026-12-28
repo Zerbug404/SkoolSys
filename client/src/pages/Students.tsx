@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Users,
   Search,
@@ -13,7 +13,10 @@ import {
   CheckCircle2,
   UserCheck,
   Building,
-  RotateCcw
+  RotateCcw,
+  ShieldCheck,
+  History,
+  FileDown
 } from 'lucide-react';
 import {
   Modal,
@@ -25,7 +28,13 @@ import {
   SimpleGrid,
   Box,
   ScrollArea,
-  Button
+  Button,
+  SegmentedControl,
+  Checkbox,
+  Alert,
+  Switch,
+  Radio,
+  Tabs
 } from '@mantine/core';
 import { api } from '../api/client';
 import { StudentFullView } from './StudentFullView';
@@ -39,11 +48,34 @@ interface StudentsProps {
   registerNavGuard?: (guard: ((targetTab: string) => boolean) | null) => void;
 }
 
+function triggerBlobDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.setAttribute('href', url);
+  link.setAttribute('download', filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+function newIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `imp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNavGuard }) => {
   const [students, setStudents] = useState<any[]>([]);
   const [classes, setClasses] = useState<any[]>([]);
   const [grades, setGrades] = useState<number[]>([]);
   const [loading, setLoading] = useState(true);
+  const [exportCapabilities, setExportCapabilities] = useState<{
+    canExportFull: boolean;
+    canExportBasicRoster: boolean;
+    roleSummary: string;
+  }>({ canExportFull: false, canExportBasicRoster: false, roleSummary: '' });
 
   // Full View State
   const [fullViewStudentId, setFullViewStudentId] = useState<number | null>(null);
@@ -53,28 +85,62 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
   const [selectedGrade, setSelectedGrade] = useState<string>('');
   const [selectedClass, setSelectedClass] = useState<string>('');
   const [selectedStatus, setSelectedStatus] = useState<string>('');
+  const [filterUnassigned, setFilterUnassigned] = useState(false);
+  const [filterMissingData, setFilterMissingData] = useState(false);
+
+  // Registry Health Check State
+  const [showIntegrityPanel, setShowIntegrityPanel] = useState(false);
+  const [integrityLoading, setIntegrityLoading] = useState(false);
+  const [integrityReport, setIntegrityReport] = useState<any | null>(null);
 
   // Views & Modals
   const [isAddingStudent, setIsAddingStudent] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportChoice, setExportChoice] = useState<'full_registry' | 'import_template' | 'basic_roster'>('full_registry');
 
   // CSV Import State
+  const [importModalTab, setImportModalTab] = useState<string>('upload');
+  const [importMode, setImportMode] = useState<'create' | 'update'>('create');
+  const [errorPolicy, setErrorPolicy] = useState<'reject_all' | 'valid_only'>('reject_all');
   const [csvText, setCsvText] = useState('');
+  const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
   const [importPreview, setImportPreview] = useState<any | null>(null);
+  const [showOnlyIssues, setShowOnlyIssues] = useState(false);
+  const [confirmPotentialDuplicates, setConfirmPotentialDuplicates] = useState(false);
+  const [confirmEnrollmentChanges, setConfirmEnrollmentChanges] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(() => newIdempotencyKey());
   const [importing, setImporting] = useState(false);
+  const [importBatches, setImportBatches] = useState<any[]>([]);
+  const [loadingBatches, setLoadingBatches] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
 
   const loadInitialData = useCallback(async () => {
     try {
-      const [classRes, gradeRes] = await Promise.all([
+      const [classRes, gradeRes, capRes] = await Promise.all([
         api.getClasses(),
-        api.getGrades()
+        api.getGrades(),
+        api.getStudentExportCapabilities().catch(() => ({
+          canExportFull: isAdmin,
+          canExportBasicRoster: isAdmin,
+          roleSummary: user?.role || ''
+        }))
       ]);
       setClasses(classRes.classes || []);
       setGrades(gradeRes.grades || []);
+      setExportCapabilities(capRes);
+      if (capRes.canExportFull) {
+        setExportChoice('full_registry');
+      } else if (capRes.canExportBasicRoster) {
+        setExportChoice('basic_roster');
+      }
     } catch (err) {
       console.error('Failed to load classes or grades:', err);
     }
-  }, []);
+  }, [isAdmin, user?.role]);
 
   const fetchStudents = useCallback(async () => {
     try {
@@ -83,7 +149,9 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
         q: searchQuery,
         grade: selectedGrade ? Number(selectedGrade) : undefined,
         classId: selectedClass ? Number(selectedClass) : undefined,
-        status: selectedStatus || undefined
+        status: selectedStatus || undefined,
+        unassigned: filterUnassigned || undefined,
+        missingData: filterMissingData || undefined
       });
       setStudents(res.students || []);
     } catch (err) {
@@ -91,7 +159,32 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
     } finally {
       setLoading(false);
     }
-  }, [searchQuery, selectedGrade, selectedClass, selectedStatus]);
+  }, [searchQuery, selectedGrade, selectedClass, selectedStatus, filterUnassigned, filterMissingData]);
+
+  const loadIntegrityReport = useCallback(async () => {
+    try {
+      setIntegrityLoading(true);
+      const report = await api.getStudentIntegrityCheck();
+      setIntegrityReport(report);
+    } catch (err: any) {
+      showAppNotification.error('Registry Check Failed', err.message || 'Unable to run student registry check.');
+    } finally {
+      setIntegrityLoading(false);
+    }
+  }, []);
+
+  const loadImportBatches = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      setLoadingBatches(true);
+      const res = await api.getStudentImportBatches(20);
+      setImportBatches(res.batches || []);
+    } catch (err) {
+      console.error('Failed to load import batch history:', err);
+    } finally {
+      setLoadingBatches(false);
+    }
+  }, [isAdmin]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -107,65 +200,53 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
     return () => clearTimeout(timer);
   }, [fetchStudents]);
 
+  const resetPreviewState = useCallback(() => {
+    setImportPreview(null);
+    setConfirmPotentialDuplicates(false);
+    setConfirmEnrollmentChanges(false);
+    setShowOnlyIssues(false);
+    setIdempotencyKey(newIdempotencyKey());
+  }, []);
 
-  const splitCsvLine = (line: string): string[] => {
-    const result: string[] = [];
-    let current = '';
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
-      const char = line[i];
-      if (char === '"') {
-        if (inQuotes && line[i + 1] === '"') {
-          current += '"';
-          i++;
-        } else {
-          inQuotes = !inQuotes;
-        }
-      } else if (char === ',' && !inQuotes) {
-        result.push(current.trim());
-        current = '';
-      } else {
-        current += char;
-      }
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const content = await file.text();
+      setCsvText(content);
+      setSelectedFileName(file.name);
+      resetPreviewState();
+    } catch (err: any) {
+      showAppNotification.error('File Read Error', err.message || 'Unable to read selected CSV file.');
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
-    result.push(current.trim());
-    return result;
   };
 
-  const escapeCsvCell = (value: unknown): string => {
-    const raw = value === null || value === undefined ? '' : String(value);
-    const safeFormula = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
-    if (/[",\r\n]/.test(safeFormula)) {
-      return `"${safeFormula.replace(/"/g, '""')}"`;
+  const handleDownloadTemplate = async () => {
+    try {
+      const { blob, filename } = await api.downloadStudentImportTemplate(importMode);
+      triggerBlobDownload(blob, filename);
+    } catch (err: any) {
+      showAppNotification.error('Template Download Failed', err.message);
     }
-    return safeFormula;
   };
 
   const handleCsvPreview = async () => {
     if (!csvText.trim()) return;
     const source = csvText;
-    setImportPreview(null);
-
-    const lines = source.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim().split('\n').map((l) => l.trim()).filter(Boolean);
-    if (lines.length < 2) {
-      showAppNotification.warning('Invalid CSV', 'CSV must contain a header line and at least one data row.');
-      return;
-    }
-
-    const headers = splitCsvLine(lines[0]).map((h) => h.replace(/^"|"$/g, ''));
-    const rows = lines.slice(1).map((line) => {
-      const vals = splitCsvLine(line);
-      const obj: any = {};
-      headers.forEach((h, i) => {
-        obj[h] = vals[i] || '';
-      });
-      return obj;
-    });
+    const modeAtPreview = importMode;
+    resetPreviewState();
 
     try {
       setImporting(true);
-      const preview = await api.importCsv(rows, false);
-      setImportPreview({ ...preview, source, rows });
+      const preview = await api.importCsv({
+        csvText: source,
+        execute: false,
+        importMode: modeAtPreview,
+        errorPolicy
+      });
+      setImportPreview({ ...preview, source, modeAtPreview });
     } catch (err: any) {
       showAppNotification.error('CSV Validation Failed', err.message);
     } finally {
@@ -174,15 +255,33 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
   };
 
   const handleCsvCommit = async () => {
-    if (!importPreview || importPreview.source !== csvText || !importPreview.validCount) return;
+    if (!importPreview || importPreview.source !== csvText || importPreview.modeAtPreview !== importMode) return;
+    if (!importPreview.validCount) return;
+
     try {
       setImporting(true);
-      const res = await api.importCsv(importPreview.rows, true);
-      showAppNotification.success('Import Complete', `Imported ${res.importedCount} student records.`);
+      const res = await api.importCsv({
+        csvText: importPreview.source,
+        execute: true,
+        importMode,
+        errorPolicy,
+        confirmPotentialDuplicates,
+        confirmEnrollmentChanges,
+        idempotencyKey
+      });
+
+      const actionLabel =
+        importMode === 'update'
+          ? `Updated ${res.updatedCount} student record(s)${res.skippedCount ? ` (${res.skippedCount} skipped)` : ''}.`
+          : `Imported ${res.importedCount} student record(s)${res.skippedCount ? ` (${res.skippedCount} skipped)` : ''}.`;
+
+      showAppNotification.success('Bulk Import Complete', actionLabel);
       setShowImportModal(false);
       setCsvText('');
-      setImportPreview(null);
-      fetchStudents();
+      setSelectedFileName(null);
+      resetPreviewState();
+      void fetchStudents();
+      if (showIntegrityPanel) void loadIntegrityReport();
     } catch (err: any) {
       showAppNotification.error('Import Failed', err.message);
     } finally {
@@ -190,51 +289,43 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
     }
   };
 
-  const handleExportCsv = () => {
-    if (students.length === 0) return;
-    const headers = [
-      'Index No',
-      'Full Name',
-      'Name with Initials',
-      'Date of Birth',
-      'Gender',
-      'Address',
-      'Class',
-      'Guardian Name',
-      'Guardian Relation',
-      'Guardian Occupation',
-      'Phone 1',
-      'Phone 2',
-      'Email',
-      'Status'
-    ];
-    const rows = students.map((s) => [
-      escapeCsvCell(s.admission_no),
-      escapeCsvCell(s.full_name),
-      escapeCsvCell(s.name_with_initials || ''),
-      escapeCsvCell(s.dob),
-      escapeCsvCell(s.gender),
-      escapeCsvCell(s.address || ''),
-      escapeCsvCell(s.class_name || ''),
-      escapeCsvCell(s.guardian_name || ''),
-      escapeCsvCell(s.guardian_relation || ''),
-      escapeCsvCell(s.guardian_occupation || ''),
-      escapeCsvCell(s.guardian_phone || ''),
-      escapeCsvCell(s.guardian_phone_2 || ''),
-      escapeCsvCell(s.guardian_email || ''),
-      escapeCsvCell(s.status)
-    ]);
+  const handleDownloadErrorCsv = () => {
+    if (!importPreview?.errorCsv) return;
+    const blob = new Blob([importPreview.errorCsv], { type: 'text/csv;charset=utf-8;' });
+    triggerBlobDownload(blob, `skoolsys-import-errors-${importMode}-${new Date().toISOString().split('T')[0]}.csv`);
+  };
 
-    const csvContent = [headers.map(escapeCsvCell).join(','), ...rows.map((r) => r.join(','))].join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', `skoolsys-students-${new Date().toISOString().split('T')[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+  const handleServerExportCsv = async (choice: 'full_registry' | 'import_template' | 'basic_roster') => {
+    try {
+      setExporting(true);
+      const scope = choice === 'basic_roster' ? 'basic_roster' : 'full';
+      const format = choice === 'import_template' ? 'import_template' : 'registry';
+      const { blob, filename } = await api.exportStudentsCsv({
+        q: searchQuery.trim() || undefined,
+        grade: selectedGrade ? Number(selectedGrade) : undefined,
+        classId: selectedClass ? Number(selectedClass) : undefined,
+        status: selectedStatus || undefined,
+        scope,
+        format
+      });
+      triggerBlobDownload(blob, filename);
+      setShowExportModal(false);
+      showAppNotification.success('Export Ready', `Downloaded ${filename}.`);
+    } catch (err: any) {
+      showAppNotification.error('Export Failed', err.message || 'Unable to export student CSV.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleExportButtonClick = () => {
+    if (exportCapabilities.canExportFull) {
+      setExportChoice('full_registry');
+      setShowExportModal(true);
+    } else if (exportCapabilities.canExportBasicRoster) {
+      setExportChoice('basic_roster');
+      setShowExportModal(true);
+    }
   };
 
   const handleResetFilters = () => {
@@ -242,11 +333,16 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
     setSelectedGrade('');
     setSelectedClass('');
     setSelectedStatus('');
+    setFilterUnassigned(false);
+    setFilterMissingData(false);
   };
 
-  const sampleCsvTemplate = `index_no,full_name,name_with_initials,dob,gender,address,class_name,guardian_name,guardian_relation,guardian_occupation,phone_1,phone_2,email
-16087,Mohamed Rinas Shihab,M.R. Shihab,2012-05-15,Male,No 45 Beach Rd Kattankudy,6A,Mohamed Shihab,Father,Businessman,0771234567,0652245678,shihab@example.com
-16088,Fathima Zahra Careem,F.Z. Careem,2012-08-20,Female,No 12 Station Rd Kattankudy,6A,Abdul Careem,Father,Teacher,0777654321,,careem@example.com`;
+  const sampleCreateTemplate = `index_no,full_name,name_with_initials,dob,gender,address,class_name,guardian_name,guardian_relation,guardian_occupation,phone_1,phone_2,email
+00125,Mohamed Rinas Shihab,M.R. Shihab,2012-05-15,Male,No 45 Beach Rd Kattankudy,Grade 6-A,Mohamed Shihab,Father,Businessman,0771234567,0652245678,shihab@example.com
+16088,Fathima Zahra Careem,F.Z. Careem,2012-08-20,Female,No 12 Station Rd Kattankudy,Grade 6-A,Abdul Careem,Father,Teacher,0777654321,,careem@example.com`;
+
+  const sampleUpdateTemplate = `index_no,full_name,name_with_initials,dob,gender,address,class_name,guardian_name,guardian_relation,guardian_occupation,phone_1,phone_2,email,status
+16001,,,,,No 88 New Beach Rd Kattankudy,,,,Senior Engineer,0771234567,,,Active`;
 
   // Summary Metrics
   const metrics = useMemo(() => {
@@ -259,8 +355,29 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
   }, [students]);
 
   const hasActiveFilters = Boolean(
-    searchQuery.trim() || selectedGrade || selectedClass || selectedStatus
+    searchQuery.trim() || selectedGrade || selectedClass || selectedStatus || filterUnassigned || filterMissingData
   );
+
+  const canCheckRegistry =
+    exportCapabilities.canExportFull ||
+    exportCapabilities.canExportBasicRoster ||
+    isAdmin;
+
+  const canCommitImport = Boolean(
+    importPreview &&
+      importPreview.source === csvText &&
+      importPreview.modeAtPreview === importMode &&
+      importPreview.validCount > 0 &&
+      (errorPolicy === 'valid_only' || importPreview.errorCount === 0) &&
+      (!importPreview.requiresDuplicateReview || confirmPotentialDuplicates) &&
+      (!importPreview.requiresEnrollmentConfirmation || confirmEnrollmentChanges)
+  );
+
+  const filteredPreviewRows = useMemo(() => {
+    const rows = importPreview?.preview || [];
+    if (!showOnlyIssues) return rows;
+    return rows.filter((r: any) => (r.errors?.length || 0) > 0 || (r.warnings?.length || 0) > 0);
+  }, [importPreview, showOnlyIssues]);
 
   // Render Full Page New Student Admission View
   if (isAddingStudent) {
@@ -271,7 +388,7 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
         onSuccess={(newId) => {
           setIsAddingStudent(false);
           setFullViewStudentId(newId);
-          fetchStudents();
+          void fetchStudents();
         }}
         onNavigate={onNavigate}
         registerNavGuard={registerNavGuard}
@@ -305,23 +422,45 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
         </div>
 
         <div className="students-header-actions">
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="btn btn-secondary btn-sm"
-            title="Export filtered student records as CSV"
-          >
-            <Download size={14} />
-            <span>Export CSV</span>
-          </button>
+          {canCheckRegistry && (
+            <button
+              type="button"
+              onClick={() => {
+                const next = !showIntegrityPanel;
+                setShowIntegrityPanel(next);
+                if (next) void loadIntegrityReport();
+              }}
+              className="btn btn-secondary btn-sm"
+              title="Run student registry completeness & duplicate checks"
+            >
+              <ShieldCheck size={14} />
+              <span>Check Registry</span>
+            </button>
+          )}
 
-          {(user?.role === 'admin' || user?.role === 'super_admin') && (
+          {(exportCapabilities.canExportFull || exportCapabilities.canExportBasicRoster) && (
+            <button
+              type="button"
+              onClick={handleExportButtonClick}
+              className="btn btn-secondary btn-sm"
+              title="Export filtered student records as CSV"
+            >
+              <Download size={14} />
+              <span>{exportCapabilities.canExportFull ? 'Export CSV' : 'Export Roster CSV'}</span>
+            </button>
+          )}
+
+          {isAdmin && (
             <>
               <button
                 type="button"
-                onClick={() => setShowImportModal(true)}
+                onClick={() => {
+                  setImportModalTab('upload');
+                  setShowImportModal(true);
+                  void loadImportBatches();
+                }}
                 className="btn btn-secondary btn-sm"
-                title="Bulk import students via CSV"
+                title="Bulk import or update students via CSV"
               >
                 <Upload size={14} />
                 <span>Bulk CSV Import</span>
@@ -340,6 +479,83 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
           )}
         </div>
       </div>
+
+      {/* Registry Health & Integrity Check Panel */}
+      {showIntegrityPanel && (
+        <Paper withBorder radius="md" p="md" bg="var(--bg-surface, #ffffff)">
+          <Group justify="space-between" align="center" mb="xs">
+            <Group gap="xs">
+              <ShieldCheck size={18} color="var(--primary, #2563eb)" />
+              <Text fw={700} size="sm">
+                Student Registry Integrity Check
+              </Text>
+              {integrityReport?.academicYear?.name && (
+                <Badge size="xs" variant="light" color="blue">
+                  Year {integrityReport.academicYear.name}
+                </Badge>
+              )}
+            </Group>
+            <Group gap="xs">
+              <Button
+                variant="subtle"
+                size="xs"
+                onClick={() => void loadIntegrityReport()}
+                loading={integrityLoading}
+              >
+                Refresh
+              </Button>
+              <Button variant="subtle" color="gray" size="xs" onClick={() => setShowIntegrityPanel(false)}>
+                Close
+              </Button>
+            </Group>
+          </Group>
+
+          {integrityLoading && !integrityReport ? (
+            <LoadingState message="Inspecting student records..." minHeight={60} />
+          ) : integrityReport ? (
+            <Stack gap="sm">
+              <Group gap="sm" wrap="wrap">
+                <Badge variant="light" color="slate" size="md">
+                  Active Students: {integrityReport.summary?.activeStudents ?? 0}
+                </Badge>
+                {integrityReport.scope === 'school' && (
+                  <Button
+                    size="xs"
+                    variant={filterUnassigned ? 'filled' : 'light'}
+                    color={integrityReport.summary?.unassignedCount > 0 ? 'orange' : 'green'}
+                    onClick={() => {
+                      setFilterUnassigned((prev) => !prev);
+                      setFilterMissingData(false);
+                    }}
+                  >
+                    Unassigned to Class: {integrityReport.summary?.unassignedCount ?? 0}
+                  </Button>
+                )}
+                <Button
+                  size="xs"
+                  variant={filterMissingData ? 'filled' : 'light'}
+                  color={integrityReport.summary?.missingDataCount > 0 ? 'yellow' : 'green'}
+                  onClick={() => {
+                    setFilterMissingData((prev) => !prev);
+                    setFilterUnassigned(false);
+                  }}
+                >
+                  Missing Fields / Roll No: {integrityReport.summary?.missingDataCount ?? 0}
+                </Button>
+                {integrityReport.scope === 'school' && (
+                  <Badge
+                    variant="light"
+                    color={integrityReport.summary?.duplicateIndexGroupsCount > 0 ? 'red' : 'green'}
+                    size="md"
+                  >
+                    Duplicate Index Nos: {integrityReport.summary?.duplicateIndexGroupsCount ?? 0}
+                  </Badge>
+                )}
+              </Group>
+            </Stack>
+          ) : null}
+        </Paper>
+      )}
 
       {/* Summary KPI Metric Cards */}
       <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} spacing="sm">
@@ -521,6 +737,7 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
               <option value="Active">Active</option>
               <option value="Transferred">Transferred</option>
               <option value="Graduated">Graduated</option>
+              <option value="Suspended">Suspended</option>
             </select>
           </div>
         </div>
@@ -531,7 +748,7 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
             <span className="students-active-filters-label">Active Filters:</span>
             {searchQuery && (
               <span className="students-filter-tag">
-                Query: "{searchQuery}"
+                Query: &ldquo;{searchQuery}&rdquo;
                 <button
                   type="button"
                   className="students-filter-tag-close"
@@ -581,6 +798,32 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
                 </button>
               </span>
             )}
+            {filterUnassigned && (
+              <span className="students-filter-tag">
+                Unassigned Only
+                <button
+                  type="button"
+                  className="students-filter-tag-close"
+                  onClick={() => setFilterUnassigned(false)}
+                  aria-label="Remove unassigned filter"
+                >
+                  <X size={12} />
+                </button>
+              </span>
+            )}
+            {filterMissingData && (
+              <span className="students-filter-tag">
+                Missing Fields / Roll No
+                <button
+                  type="button"
+                  className="students-filter-tag-close"
+                  onClick={() => setFilterMissingData(false)}
+                  aria-label="Remove missing data filter"
+                >
+                  <X size={12} />
+                </button>
+              </span>
+            )}
 
             <button
               type="button"
@@ -599,25 +842,26 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
           <table className="students-table data-table">
             <thead>
               <tr>
-                <th style={{ width: '130px' }}>Admission No</th>
+                <th style={{ width: '125px' }}>Admission No</th>
+                <th style={{ width: '75px' }}>Roll No</th>
                 <th>Student Full Name</th>
                 <th style={{ width: '120px' }}>Class</th>
                 <th style={{ width: '90px' }}>Gender</th>
                 <th>Guardian Contact</th>
                 <th style={{ width: '110px' }}>Status</th>
-                <th style={{ textAlign: 'right', width: '170px' }}>Actions</th>
+                <th style={{ textAlign: 'right', width: '150px' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={7} style={{ padding: '3.5rem 1rem' }}>
+                  <td colSpan={8} style={{ padding: '3.5rem 1rem' }}>
                     <LoadingState message="Loading student records..." minHeight={120} />
                   </td>
                 </tr>
               ) : students.length === 0 ? (
                 <tr>
-                  <td colSpan={7} style={{ padding: '2.5rem 1rem' }}>
+                  <td colSpan={8} style={{ padding: '2.5rem 1rem' }}>
                     <EmptyState
                       icon={<Users size={36} />}
                       title="No Student Records Found"
@@ -657,6 +901,12 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
                     </td>
 
                     <td>
+                      <Text size="sm" fw={700} c={st.roll_number ? 'var(--text-main)' : 'dimmed'}>
+                        {st.roll_number ? `#${st.roll_number}` : '—'}
+                      </Text>
+                    </td>
+
+                    <td>
                       <div className="students-identity-info">
                         <div
                           className="students-name-link"
@@ -672,9 +922,9 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
                     </td>
 
                     <td>
-                      <Badge variant="light" color="slate" size="sm" radius="sm">
+                      <Text size="sm" fw={600} c={st.class_name ? 'var(--text-main)' : 'dimmed'}>
                         {st.class_name || 'Unassigned'}
-                      </Badge>
+                      </Text>
                     </td>
 
                     <td>
@@ -724,6 +974,69 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
         </ScrollArea>
       </Paper>
 
+      {/* Server-Audited CSV Export Modal */}
+      <Modal
+        opened={showExportModal}
+        onClose={() => setShowExportModal(false)}
+        title={
+          <Group gap="xs">
+            <Download size={18} color="var(--primary, #2563eb)" />
+            <Text fw={650} size="md">Export Student Records (CSV)</Text>
+          </Group>
+        }
+        size="md"
+        radius="md"
+        centered
+      >
+        <Stack gap="md">
+          <Text size="sm" c="dimmed">
+            Exports reflect your active search & filters ({students.length} matching student(s)). All CSV downloads are formula-sanitized and audit-logged.
+          </Text>
+
+          <Radio.Group
+            value={exportChoice}
+            onChange={(val) => setExportChoice(val as any)}
+            label="Select Export Format"
+          >
+            <Stack gap="xs" mt="xs">
+              {exportCapabilities.canExportFull && (
+                <>
+                  <Radio
+                    value="full_registry"
+                    label="Full Student Registry (All Personal & Guardian Details)"
+                    description="Includes admission no, roll no, DOB, address, guardian contacts, and status."
+                  />
+                  <Radio
+                    value="import_template"
+                    label="Bulk Update / Re-Import Compatible CSV"
+                    description="Uses canonical import headers (`index_no`, `class_name`, `phone_1`, etc.) for bulk editing and re-upload."
+                  />
+                </>
+              )}
+              <Radio
+                value="basic_roster"
+                label="Basic Class / Section Roster (Privacy-Safe)"
+                description="Excludes DOB, home address, and guardian contact details. Contains Roll No, Index No, Name, Gender, Class, and Status."
+              />
+            </Stack>
+          </Radio.Group>
+
+          <Group justify="flex-end" gap="sm" mt="xs">
+            <Button variant="default" onClick={() => setShowExportModal(false)} disabled={exporting}>
+              Cancel
+            </Button>
+            <Button
+              color="refinedBlue"
+              loading={exporting}
+              leftSection={<Download size={14} />}
+              onClick={() => void handleServerExportCsv(exportChoice)}
+            >
+              Download CSV
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+
       {/* CSV Bulk Import Modal */}
       <Modal
         opened={showImportModal}
@@ -731,119 +1044,363 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
         title={
           <Group gap="xs">
             <FileSpreadsheet size={20} color="var(--primary, #2563eb)" />
-            <Text fw={650} size="md">Bulk CSV Student Import & Validation</Text>
+            <Text fw={650} size="md">Bulk Student CSV Import & Update</Text>
           </Group>
         }
-        size="lg"
+        size="xl"
         radius="md"
         centered
       >
-        <Stack gap="md">
-          <Text size="sm" c="dimmed">
-            Paste CSV data below. The system will validate required columns, detect duplicate admission numbers, and match classes before importing.
-          </Text>
-
-          <Group justify="space-between" align="center">
-            <Button
-              variant="light"
-              color="slate"
-              size="xs"
-              onClick={() => {
-                setCsvText(sampleCsvTemplate);
-                setImportPreview(null);
-              }}
-              disabled={importing}
+        <Tabs value={importModalTab} onChange={(val) => setImportModalTab(val || 'upload')}>
+          <Tabs.List mb="md">
+            <Tabs.Tab value="upload" leftSection={<Upload size={14} />}>
+              Import / Update CSV
+            </Tabs.Tab>
+            <Tabs.Tab
+              value="history"
+              leftSection={<History size={14} />}
+              onClick={() => void loadImportBatches()}
             >
-              Load Sample Template
-            </Button>
-            <Button
-              variant="light"
-              color="refinedBlue"
-              size="xs"
-              onClick={handleCsvPreview}
-              loading={importing}
-              disabled={importing || !csvText.trim()}
-            >
-              Validate & Preview CSV
-            </Button>
-          </Group>
+              Batch History ({importBatches.length})
+            </Tabs.Tab>
+          </Tabs.List>
 
-          <textarea
-            className="form-textarea"
-            rows={6}
-            value={csvText}
-            onChange={(e) => {
-              setCsvText(e.target.value);
-              setImportPreview(null);
-            }}
-            disabled={importing}
-            placeholder="Paste CSV rows here..."
-            style={{ fontFamily: 'monospace', fontSize: '0.8rem', width: '100%', borderRadius: 8 }}
-          />
+          <Tabs.Panel value="upload">
+            <Stack gap="md">
+              <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+                <Box>
+                  <Text size="xs" fw={700} c="dimmed" tt="uppercase" mb={4}>
+                    Import Mode
+                  </Text>
+                  <SegmentedControl
+                    value={importMode}
+                    onChange={(val) => {
+                      const nextMode = val === 'update' ? 'update' : 'create';
+                      setImportMode(nextMode);
+                      resetPreviewState();
+                    }}
+                    disabled={importing}
+                    data={[
+                      { label: 'Create New Students', value: 'create' },
+                      { label: 'Update Existing Students', value: 'update' }
+                    ]}
+                  />
+                </Box>
 
-          {/* Preview Results Table */}
-          {importPreview && (
-            <Paper withBorder p="sm" radius="md">
-              <Group justify="space-between" align="center" mb="xs">
-                <Text size="sm" fw={600}>CSV Validation Summary</Text>
-                <Badge
-                  color={importPreview.errorCount ? 'red' : 'green'}
-                  variant="light"
-                  size="sm"
-                >
-                  {importPreview.validCount} valid · {importPreview.errorCount} with errors
-                </Badge>
+                <Group gap="xs">
+                  <Button
+                    variant="light"
+                    color="slate"
+                    size="xs"
+                    leftSection={<FileDown size={14} />}
+                    onClick={() => void handleDownloadTemplate()}
+                    disabled={importing}
+                  >
+                    Download {importMode === 'update' ? 'Update' : 'Create'} Template
+                  </Button>
+                  <Button
+                    variant="light"
+                    color="slate"
+                    size="xs"
+                    onClick={() => {
+                      setCsvText(importMode === 'update' ? sampleUpdateTemplate : sampleCreateTemplate);
+                      setSelectedFileName(null);
+                      resetPreviewState();
+                    }}
+                    disabled={importing}
+                  >
+                    Load Sample
+                  </Button>
+                </Group>
               </Group>
 
-              <ScrollArea mah={200}>
-                <table className="data-table" style={{ fontSize: '0.8rem' }}>
-                  <thead>
-                    <tr>
-                      <th>Row</th>
-                      <th>Admission</th>
-                      <th>Student Name</th>
-                      <th>Class</th>
-                      <th>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {importPreview.preview?.map((p: any) => (
-                      <tr key={p.index}>
-                        <td>{p.index}</td>
-                        <td>{p.data?.admission_no}</td>
-                        <td>{p.data?.full_name}</td>
-                        <td>{p.data?.class_name}</td>
-                        <td>
-                          {p.errors?.length > 0 ? (
-                            <span style={{ color: 'var(--absent)' }}>{p.errors.join(', ')}</span>
-                          ) : (
-                            <span style={{ color: 'var(--present)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                              <CheckCircle2 size={12} /> Valid
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </ScrollArea>
-            </Paper>
-          )}
+              <Alert
+                color="blue"
+                variant="light"
+                title={importMode === 'create' ? 'Create New Students Mode' : 'Update Existing Students Mode'}
+              >
+                <Text size="xs">
+                  {importMode === 'create'
+                    ? 'Rejects any existing 5-digit Index Number (and Name + Index No duplicates). Leading zeros (e.g. 00125) are preserved. Duplicate dates of birth are allowed.'
+                    : 'Matches existing students by Index Number and rejects unknown numbers. Leave optional columns blank to preserve existing values. Permanent identifiers cannot be modified.'}
+                </Text>
+              </Alert>
 
-          <Group justify="flex-end" gap="sm" mt="sm">
-            <Button variant="default" onClick={() => setShowImportModal(false)}>
-              Cancel
-            </Button>
-            <Button
-              color="refinedBlue"
-              onClick={handleCsvCommit}
-              loading={importing}
-              disabled={importing || !importPreview?.validCount || importPreview.source !== csvText}
-            >
-              Commit & Import Valid Students
-            </Button>
-          </Group>
-        </Stack>
+              {/* File Upload + Paste Area */}
+              <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+                <Group gap="xs">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".csv,text/csv"
+                    style={{ display: 'none' }}
+                    onChange={(e) => void handleFileSelect(e)}
+                    data-testid="csv-file-input"
+                  />
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    leftSection={<Upload size={14} />}
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={importing}
+                  >
+                    Choose .CSV File
+                  </Button>
+                  {selectedFileName && (
+                    <Badge variant="light" color="blue" size="sm">
+                      {selectedFileName}
+                    </Badge>
+                  )}
+                </Group>
+
+                <Button
+                  variant="light"
+                  color="refinedBlue"
+                  size="xs"
+                  onClick={() => void handleCsvPreview()}
+                  loading={importing}
+                  disabled={importing || !csvText.trim()}
+                >
+                  Validate & Preview CSV
+                </Button>
+              </Group>
+
+              <textarea
+                className="form-textarea"
+                rows={5}
+                value={csvText}
+                onChange={(e) => {
+                  setCsvText(e.target.value);
+                  setSelectedFileName(null);
+                  resetPreviewState();
+                }}
+                disabled={importing}
+                placeholder="Paste CSV rows here..."
+                style={{ fontFamily: 'monospace', fontSize: '0.8rem', width: '100%', borderRadius: 8 }}
+              />
+
+              {/* Preview Results Table */}
+              {importPreview && (
+                <Paper withBorder p="sm" radius="md">
+                  <Stack gap="sm">
+                    <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                      <Group gap="xs" wrap="wrap">
+                        <Text size="sm" fw={650}>CSV Validation Summary</Text>
+                        <Badge
+                          color={importPreview.errorCount ? 'red' : 'green'}
+                          variant="light"
+                          size="sm"
+                        >
+                          {importPreview.validCount} valid · {importPreview.errorCount} with errors
+                        </Badge>
+                        {importPreview.warningCount > 0 && (
+                          <Badge color="yellow" variant="light" size="sm">
+                            {importPreview.warningCount} warning(s)
+                          </Badge>
+                        )}
+                        {importPreview.enrollmentChangeCount > 0 && (
+                          <Badge color="orange" variant="light" size="sm">
+                            {importPreview.enrollmentChangeCount} class/status change(s)
+                          </Badge>
+                        )}
+                      </Group>
+
+                      <Group gap="sm">
+                        <Switch
+                          size="xs"
+                          label="Issues only"
+                          checked={showOnlyIssues}
+                          onChange={(e) => setShowOnlyIssues(e.currentTarget.checked)}
+                        />
+                        {importPreview.errorCsv && (
+                          <Button
+                            size="xs"
+                            variant="light"
+                            color="red"
+                            leftSection={<FileDown size={13} />}
+                            onClick={handleDownloadErrorCsv}
+                          >
+                            Download Error Report (.csv)
+                          </Button>
+                        )}
+                      </Group>
+                    </Group>
+
+                    <ScrollArea mah={220}>
+                      <table className="data-table" style={{ fontSize: '0.78rem' }}>
+                        <thead>
+                          <tr>
+                            <th>Row</th>
+                            <th>Index No</th>
+                            <th>Student Name</th>
+                            <th>Class</th>
+                            {importMode === 'update' && <th>Field Changes</th>}
+                            <th>Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredPreviewRows.map((p: any) => (
+                            <tr key={p.index}>
+                              <td>{p.index}</td>
+                              <td><code>{p.data?.admission_no || '—'}</code></td>
+                              <td>{p.data?.full_name || '—'}</td>
+                              <td>{p.data?.class_name || '—'}</td>
+                              {importMode === 'update' && (
+                                <td>
+                                  {p.changes?.length > 0 ? (
+                                    <Stack gap={2}>
+                                      {p.changes.map((c: any, idx: number) => (
+                                        <Text key={idx} size="xs">
+                                          <strong>{c.label}:</strong> {c.oldValue || '∅'} → {c.newValue || '∅'}
+                                        </Text>
+                                      ))}
+                                    </Stack>
+                                  ) : (
+                                    <Text size="xs" c="dimmed">No changes</Text>
+                                  )}
+                                </td>
+                              )}
+                              <td>
+                                {p.errors?.length > 0 ? (
+                                  <span style={{ color: 'var(--absent)' }}>{p.errors.join('; ')}</span>
+                                ) : p.warnings?.length > 0 ? (
+                                  <span style={{ color: 'var(--late)' }}>{p.warnings.join('; ')}</span>
+                                ) : (
+                                  <span style={{ color: 'var(--present)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                                    <CheckCircle2 size={12} /> Valid
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </ScrollArea>
+
+                    {/* Error Handling Policy Selector */}
+                    {importPreview.errorCount > 0 && (
+                      <Paper withBorder p="xs" radius="sm" bg="var(--bg-subtle, #f8fafc)">
+                        <Radio.Group
+                          label="Error Policy (Default: Reject All)"
+                          value={errorPolicy}
+                          onChange={(val) => setErrorPolicy(val === 'valid_only' ? 'valid_only' : 'reject_all')}
+                          size="xs"
+                        >
+                          <Group gap="md" mt={4}>
+                            <Radio value="reject_all" label="Reject entire batch when errors exist (Default)" />
+                            <Radio
+                              value="valid_only"
+                              label={`Import ${importPreview.validCount} valid row(s) only & skip ${importPreview.errorCount} failed`}
+                              disabled={importPreview.validCount === 0}
+                            />
+                          </Group>
+                        </Radio.Group>
+                      </Paper>
+                    )}
+
+                    {/* Potential Duplicate Review Confirmation */}
+                    {importPreview.requiresDuplicateReview && (
+                      <Checkbox
+                        data-testid="confirm-duplicates-checkbox"
+                        size="xs"
+                        color="yellow"
+                        checked={confirmPotentialDuplicates}
+                        onChange={(e) => setConfirmPotentialDuplicates(e.currentTarget.checked)}
+                        label={`I have reviewed the ${importPreview.warningCount} Name + Date of Birth potential duplicate warning(s) and confirm they are distinct pupils.`}
+                      />
+                    )}
+
+                    {/* Enrollment / Class Change Confirmation */}
+                    {importPreview.requiresEnrollmentConfirmation && (
+                      <Checkbox
+                        data-testid="confirm-enrollment-checkbox"
+                        size="xs"
+                        color="orange"
+                        checked={confirmEnrollmentChanges}
+                        onChange={(e) => setConfirmEnrollmentChanges(e.currentTarget.checked)}
+                        label={`I confirm ${importPreview.enrollmentChangeCount} class placement or enrollment status change(s) (roll numbers will recalculate automatically).`}
+                      />
+                    )}
+                  </Stack>
+                </Paper>
+              )}
+
+              <Group justify="flex-end" gap="sm" mt="xs">
+                <Button variant="default" onClick={() => setShowImportModal(false)} disabled={importing}>
+                  Cancel
+                </Button>
+                <Button
+                  color="refinedBlue"
+                  onClick={() => void handleCsvCommit()}
+                  loading={importing}
+                  disabled={importing || !canCommitImport}
+                >
+                  {importMode === 'update' ? 'Commit Student Updates' : 'Commit & Import Valid Students'}
+                </Button>
+              </Group>
+            </Stack>
+          </Tabs.Panel>
+
+          <Tabs.Panel value="history">
+            <Stack gap="sm">
+              <Group justify="space-between" align="center">
+                <Text size="sm" c="dimmed">
+                  Recent committed bulk import and update batches.
+                </Text>
+                <Button variant="subtle" size="xs" onClick={() => void loadImportBatches()} loading={loadingBatches}>
+                  Refresh
+                </Button>
+              </Group>
+
+              {loadingBatches ? (
+                <LoadingState message="Loading import batch history..." minHeight={100} />
+              ) : importBatches.length === 0 ? (
+                <EmptyState
+                  icon={<History size={28} />}
+                  title="No Import Batches Recorded"
+                  description="Committed bulk student imports and updates will appear here."
+                  withBorder={false}
+                />
+              ) : (
+                <ScrollArea mah={320}>
+                  <table className="data-table" style={{ fontSize: '0.8rem' }}>
+                    <thead>
+                      <tr>
+                        <th>Batch</th>
+                        <th>Timestamp</th>
+                        <th>Actor</th>
+                        <th>Mode</th>
+                        <th>Policy</th>
+                        <th>Results</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {importBatches.map((b: any) => (
+                        <tr key={b.id}>
+                          <td><strong>#{b.id}</strong></td>
+                          <td>{b.created_at}</td>
+                          <td>{b.actor_username || 'admin'}</td>
+                          <td>
+                            <Badge size="xs" variant="light" color={b.import_mode === 'update' ? 'orange' : 'blue'}>
+                              {b.import_mode}
+                            </Badge>
+                          </td>
+                          <td><code>{b.error_policy}</code></td>
+                          <td>
+                            {b.import_mode === 'update'
+                              ? `${b.updated_count} updated`
+                              : `${b.imported_count} created`}
+                            {b.skipped_count > 0 ? ` · ${b.skipped_count} skipped` : ''}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </ScrollArea>
+              )}
+            </Stack>
+          </Tabs.Panel>
+        </Tabs>
       </Modal>
     </div>
   );
