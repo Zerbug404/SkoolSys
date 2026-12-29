@@ -1,6 +1,5 @@
 import { db, ensureStaffImportBatchTable, ensureStaffProfileMetaColumns } from '../db/database.js';
-import { AuthUser, SystemRole, getUserAssignments, isAdminRole } from '../middleware/auth.js';
-import { getActiveStaffAuthorizations, doesBandCoverGrade } from './academicAuthorizationService.js';
+import { AuthUser, SystemRole, isAdminRole } from '../middleware/auth.js';
 import {
   StaffServiceError,
   assertCanManageTargetAccount,
@@ -98,47 +97,6 @@ export function getStaffExportCapability(user: AuthUser): StaffExportCapability 
     };
   }
 
-  const currentYear = db.prepare('SELECT id FROM academic_years WHERE is_current = 1 ORDER BY id LIMIT 1').get() as
-    | { id: number }
-    | undefined;
-  const activeAuths = currentYear ? getActiveStaffAuthorizations(user.id, currentYear.id) : [];
-
-  const isPrincipal = activeAuths.some((a) => a.auth_role === 'principal');
-  if (isPrincipal) {
-    return {
-      canExportFull: true,
-      canExportBasicRoster: true,
-      allowedSectionIds: 'all',
-      roleSummary: 'principal'
-    };
-  }
-
-  const assignments = getUserAssignments(user.id);
-  const sectionIds = new Set<number>(assignments.sectionHeadSectionIds.map(Number));
-
-  const sectionAuths = activeAuths.filter(
-    (a) => a.auth_role === 'section_head' || a.auth_role === 'vice_principal_academic'
-  );
-  if (sectionAuths.length > 0 && currentYear) {
-    const classesWithSections = db
-      .prepare('SELECT DISTINCT grade, section_id FROM classes WHERE academic_year_id = ? AND section_id IS NOT NULL')
-      .all(currentYear.id) as Array<{ grade: number; section_id: number }>;
-    for (const c of classesWithSections) {
-      if (sectionAuths.some((a) => doesBandCoverGrade(a.grade_band, c.grade))) {
-        sectionIds.add(Number(c.section_id));
-      }
-    }
-  }
-
-  if (user.role === 'section_head' || sectionIds.size > 0 || sectionAuths.length > 0) {
-    return {
-      canExportFull: false,
-      canExportBasicRoster: true,
-      allowedSectionIds: Array.from(sectionIds),
-      roleSummary: 'section_head'
-    };
-  }
-
   return {
     canExportFull: false,
     canExportBasicRoster: false,
@@ -168,7 +126,7 @@ export function buildStaffExportCsv(params: {
   if (!capability.canExportFull && !capability.canExportBasicRoster) {
     throw new StaffBulkError(
       403,
-      'Access denied. Only Administrators, Principals, or Section Heads may export staff records.',
+      'Access denied. Only Administrators or Super Administrators may export staff records.',
       'STAFF_EXPORT_FORBIDDEN'
     );
   }

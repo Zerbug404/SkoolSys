@@ -22,10 +22,12 @@ import {
 import {
   listAcademicPeriods,
   upsertAcademicPeriod,
+  activateAcademicPeriod,
+  upsertAcademicTerms,
   AcademicPeriodError
 } from '../services/academicPeriodService.js';
 import { resolveActivePeriodContext } from '../services/timetableService.js';
-import { isValidCivilDate } from '../utils/dateUtils.js';
+import { getColomboCivilDate, isValidCivilDate } from '../utils/dateUtils.js';
 
 const router = Router();
 
@@ -270,7 +272,21 @@ router.post('/calendar', requireAuth, requireRole(['admin', 'super_admin']), (re
   }
 });
 
-router.get('/calendar/template', requireAuth, requireRole(['admin', 'super_admin']), (_req, res) => {
+router.get('/calendar/template', requireAuth, requireRole(['admin', 'super_admin']), (req, res) => {
+  const requestedYear = Number(req.query.year);
+  let sampleYear = Number.isInteger(requestedYear) && requestedYear >= 2000 && requestedYear <= 2100 ? String(requestedYear) : '';
+  if (!sampleYear) {
+    try {
+      const { currentYear } = listAcademicPeriods();
+      if (currentYear && /^\d{4}/.test(currentYear.name)) {
+        sampleYear = currentYear.name.slice(0, 4);
+      }
+    } catch {}
+  }
+  if (!sampleYear) {
+    sampleYear = getColomboCivilDate().slice(0, 4);
+  }
+
   const headers = [
     'start_date',
     'end_date',
@@ -281,13 +297,13 @@ router.get('/calendar/template', requireAuth, requireRole(['admin', 'super_admin
     'timetable_day_override'
   ].join(',');
   const sampleRows = [
-    '2026-01-15,,holiday,Thai Pongal Holiday,Public & School Holiday,0,',
-    '2026-08-10,2026-08-14,exam_day,Term 2 Examinations,Morning exam sessions,1,',
-    '2026-09-12,,special_school_day,Saturday Makeup Classes,Follows Monday bell schedule,1,monday',
-    '2026-10-02,,other_override,Annual Sports Meet,Special event schedule,1,'
+    `${sampleYear}-01-15,,holiday,Thai Pongal Holiday,Public & School Holiday,0,`,
+    `${sampleYear}-08-10,${sampleYear}-08-14,exam_day,Term 2 Examinations,Morning exam sessions,1,`,
+    `${sampleYear}-09-12,,special_school_day,Saturday Makeup Classes,Follows Monday bell schedule,1,monday`,
+    `${sampleYear}-10-02,,other_override,Annual Sports Meet,Special event schedule,1,`
   ];
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', 'attachment; filename="kcc_calendar_overrides_template.csv"');
+  res.setHeader('Content-Disposition', `attachment; filename="kcc_calendar_overrides_template_${sampleYear}.csv"`);
   res.status(200).send(`${headers}\n${sampleRows.join('\n')}\n`);
 });
 
@@ -450,6 +466,79 @@ router.put('/academic-period', requireAuth, requireRole(['admin', 'super_admin']
       return;
     }
     res.status(400).json({ error: err.message || 'Failed to save academic period.' });
+  }
+});
+
+router.put('/academic-period/:id/activate', requireAuth, requireRole(['admin', 'super_admin']), (req, res) => {
+  try {
+    const id = parseInt(String(req.params.id), 10);
+    const result = activateAcademicPeriod(id);
+
+    logAudit(
+      req.user!.id,
+      req.user!.username,
+      'ACTIVATE_ACADEMIC_YEAR',
+      'academic_years',
+      result.year.id,
+      {
+        name: result.year.name,
+        previousCurrent: result.previousCurrent
+      },
+      req.ip
+    );
+
+    res.json({
+      success: true,
+      ...result,
+      message: `Academic Year ${result.year.name} is now the active system year.`
+    });
+  } catch (err: any) {
+    if (err instanceof AcademicPeriodError) {
+      res.status(err.status).json({
+        error: err.message,
+        code: err.code,
+        details: err.details
+      });
+      return;
+    }
+    res.status(400).json({ error: err.message || 'Failed to activate academic year.' });
+  }
+});
+
+router.put('/academic-period/:id/terms', requireAuth, requireRole(['admin', 'super_admin']), (req, res) => {
+  try {
+    const id = parseInt(String(req.params.id), 10);
+    const terms = Array.isArray(req.body?.terms) ? req.body.terms : [];
+    const result = upsertAcademicTerms(id, terms);
+
+    logAudit(
+      req.user!.id,
+      req.user!.username,
+      'UPDATE_ACADEMIC_TERMS',
+      'academic_years',
+      result.year.id,
+      {
+        name: result.year.name,
+        terms: result.year.terms
+      },
+      req.ip
+    );
+
+    res.json({
+      success: true,
+      ...result,
+      message: `Academic terms for ${result.year.name} updated.`
+    });
+  } catch (err: any) {
+    if (err instanceof AcademicPeriodError) {
+      res.status(err.status).json({
+        error: err.message,
+        code: err.code,
+        details: err.details
+      });
+      return;
+    }
+    res.status(400).json({ error: err.message || 'Failed to update academic terms.' });
   }
 });
 

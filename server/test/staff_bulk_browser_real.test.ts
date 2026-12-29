@@ -276,26 +276,14 @@ describe('Staff Bulk CSV Import (Create/Update) & RBAC Export Playwright E2E', {
     assert.ok(adminExportCsv.includes('Date of Birth'));
     assert.ok(adminExportCsv.includes('STF-E2E-101'));
 
-    // 6. Section Head RBAC check (Export Section Roster only, no Import button, no Full directory radio, PII excluded)
+    // 6. Section Head RBAC check (No Import or Export buttons on Staff Directory)
     await logoutViaUi();
     await loginViaUi('sh.junior@skoolsys.edu', 'teacher123');
     await page.locator('.nav-item[data-tooltip="Staff Directory"]').click();
     await page.getByText('Section Staff Directory').waitFor({ state: 'visible', timeout: 10000 });
 
     assert.equal(await page.locator('button:has-text("Import Staff CSV")').count(), 0);
-    await page.locator('button:has-text("Export Section Roster")').click();
-    const shExportDialog = page.locator('[role="dialog"]').last();
-    await shExportDialog.getByText('Export Staff Records (CSV)').waitFor({ state: 'visible', timeout: 6000 });
-    assert.equal(await shExportDialog.getByText('Full Staff Directory (Complete Metadata)').count(), 0);
-
-    const [shExportRes] = await Promise.all([
-      page.waitForResponse((r) => r.url().includes('/api/academic/staff/export') && r.status() === 200),
-      shExportDialog.locator('button:has-text("Download CSV")').click()
-    ]);
-    const shExportCsv = await shExportRes.text();
-    assert.ok(shExportCsv.includes('Staff ID'));
-    assert.ok(!shExportCsv.includes('Date of Birth'));
-    assert.ok(!shExportCsv.includes('Emergency Contact Phone'));
+    assert.equal(await page.locator('button:has-text("Export")').count(), 0);
 
     // 7. Standard Teacher has no Staff Directory nav entry
     await logoutViaUi();

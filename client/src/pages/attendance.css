@@ -300,7 +300,7 @@
 .attendance-tally-metrics {
   display: flex;
   align-items: center;
-  gap: 0.65rem;
+  gap: 1.15rem;
   flex-wrap: wrap;
 }
 
@@ -308,51 +308,47 @@
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.35rem 0.75rem;
-  border-radius: var(--radius-full, 9999px);
+  padding: 0.15rem 0;
+  border-radius: 0;
   font-size: var(--text-xs, 0.75rem);
   font-weight: 700;
-  border: 1px solid transparent;
-  transition: transform var(--transition-fast);
-}
-
-.attendance-tally-pill:hover {
-  transform: translateY(-1px);
+  border: none;
+  background: transparent;
 }
 
 .attendance-tally-pill--total {
-  background: var(--bg-subtle);
-  border-color: var(--border-color);
+  background: transparent;
+  border-color: transparent;
   color: var(--text-main);
 }
 
 .attendance-tally-pill--present {
-  background: var(--present-bg);
-  border-color: var(--present-border);
+  background: transparent;
+  border-color: transparent;
   color: var(--present);
 }
 
 .attendance-tally-pill--absent {
-  background: var(--absent-bg);
-  border-color: var(--absent-border);
+  background: transparent;
+  border-color: transparent;
   color: var(--absent);
 }
 
 .attendance-tally-pill--late {
-  background: var(--late-bg);
-  border-color: var(--late-border);
+  background: transparent;
+  border-color: transparent;
   color: var(--late);
 }
 
 .attendance-tally-pill--excused {
-  background: var(--excused-bg);
-  border-color: var(--excused-border);
+  background: transparent;
+  border-color: transparent;
   color: var(--excused);
 }
 
 .attendance-tally-pill--unmarked {
-  background: var(--bg-subtle);
-  border-color: var(--border-color);
+  background: transparent;
+  border-color: transparent;
   color: var(--text-muted);
 }
 

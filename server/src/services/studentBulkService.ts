@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 import { db, ensureStudentImportBatchTable } from '../db/database.js';
-import { AuthUser, getUserAssignments, isAdminRole } from '../middleware/auth.js';
-import { getActiveStaffAuthorizations, doesBandCoverGrade } from './academicAuthorizationService.js';
+import { AuthUser, isAdminRole } from '../middleware/auth.js';
 import { recalculateClassRollNumbers } from './rollNumberService.js';
 import { logAuditTx } from '../utils/audit.js';
 import { getColomboCivilDate, isValidCivilDate } from '../utils/dateUtils.js';
@@ -98,14 +97,11 @@ export interface StudentExportCapability {
 }
 
 /**
- * Resolves server-side export permissions for the authenticated user in the active academic year:
- * - Super Admin & Admin: Full registry & basic roster across all active-year classes.
- * - Principal (active `academic_staff_authorizations` auth_role='principal'): Full registry & basic roster across authorized grade bands.
- * - Section Head / VP Academic (section assignments or active academic authorizations): Basic roster only for assigned sections / bands.
- * - Class Teacher (`class_teacher` assignment or `classes.class_teacher_id`): Basic roster only for assigned homeroom classes.
- * - Subject-only teachers: No export access.
+ * Resolves server-side export permissions for the authenticated user:
+ * - Super Admin & Admin only: Full registry & basic roster across all active-year classes.
+ * - All other roles (Section Heads, Teachers, Principals): No bulk export access.
  */
-export function getStudentExportCapability(user: AuthUser, academicYearId?: number): StudentExportCapability {
+export function getStudentExportCapability(user: AuthUser, _academicYearId?: number): StudentExportCapability {
   if (isAdminRole(user.role)) {
     return {
       canExportFull: true,
@@ -116,88 +112,12 @@ export function getStudentExportCapability(user: AuthUser, academicYearId?: numb
     };
   }
 
-  const yearId = academicYearId ?? getSingleActiveAcademicYear()?.id;
-  if (!yearId) {
-    return {
-      canExportFull: false,
-      canExportBasicRoster: false,
-      fullClassIds: [],
-      basicClassIds: [],
-      roleSummary: user.role
-    };
-  }
-
-  const activeClasses = db
-    .prepare('SELECT id, grade, section_id, class_teacher_id FROM classes WHERE academic_year_id = ?')
-    .all(yearId) as Array<{ id: number; grade: number; section_id: number | null; class_teacher_id: number | null }>;
-
-  const activeAuths = getActiveStaffAuthorizations(user.id, yearId);
-  const fullClassIdSet = new Set<number>();
-  const basicClassIdSet = new Set<number>();
-
-  // 1. Principal academic appointment -> Full registry within authorized grade band
-  const principalAuths = activeAuths.filter((a) => a.auth_role === 'principal');
-  if (principalAuths.length > 0) {
-    for (const cls of activeClasses) {
-      if (principalAuths.some((a) => doesBandCoverGrade(a.grade_band, cls.grade))) {
-        fullClassIdSet.add(Number(cls.id));
-        basicClassIdSet.add(Number(cls.id));
-      }
-    }
-  }
-
-  // 2. Section Head / VP Academic -> Basic roster for assigned sections and authorized grade bands
-  const sectionAuths = activeAuths.filter(
-    (a) => a.auth_role === 'section_head' || a.auth_role === 'vice_principal_academic'
-  );
-  const assignments = getUserAssignments(user.id);
-
-  for (const cls of activeClasses) {
-    if (cls.section_id && assignments.sectionHeadSectionIds.includes(Number(cls.section_id))) {
-      basicClassIdSet.add(Number(cls.id));
-    }
-    if (sectionAuths.some((a) => doesBandCoverGrade(a.grade_band, cls.grade))) {
-      basicClassIdSet.add(Number(cls.id));
-    }
-  }
-
-  // 3. Class Teacher homeroom classes -> Basic roster only (excludes subject_teacher-only assignments)
-  const homeroomRows = db
-    .prepare(
-      `SELECT DISTINCT c.id
-       FROM classes c
-       WHERE c.academic_year_id = ?
-         AND (
-           c.class_teacher_id = ?
-           OR EXISTS (
-             SELECT 1 FROM teacher_assignments ta
-             WHERE ta.class_id = c.id
-               AND ta.teacher_id = ?
-               AND ta.assignment_type = 'class_teacher'
-               AND (ta.academic_year_id IS NULL OR ta.academic_year_id = c.academic_year_id)
-           )
-         )`
-    )
-    .all(yearId, user.id, user.id) as Array<{ id: number }>;
-
-  for (const row of homeroomRows) {
-    basicClassIdSet.add(Number(row.id));
-  }
-
-  const canExportFull = fullClassIdSet.size > 0;
-  const canExportBasicRoster = basicClassIdSet.size > 0;
-
-  let roleSummary: string = user.role;
-  if (principalAuths.length > 0) roleSummary = 'principal';
-  else if (assignments.sectionHeadSectionIds.length > 0 || sectionAuths.length > 0) roleSummary = 'section_head';
-  else if (homeroomRows.length > 0) roleSummary = 'class_teacher';
-
   return {
-    canExportFull,
-    canExportBasicRoster,
-    fullClassIds: Array.from(fullClassIdSet),
-    basicClassIds: Array.from(basicClassIdSet),
-    roleSummary
+    canExportFull: false,
+    canExportBasicRoster: false,
+    fullClassIds: [],
+    basicClassIds: [],
+    roleSummary: user.role
   };
 }
 

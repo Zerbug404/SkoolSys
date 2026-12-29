@@ -53,6 +53,7 @@ const VALID_TABS = [
   'user-management',
   'admin',
   'admin-backup',
+  'admin-rollover',
   'settings',
   'profile',
   'audit'
@@ -540,6 +541,20 @@ export function App() {
                   <ErrorState
                     title="Administrative Access Required"
                     message="Daily and Master backup management is restricted to school administrators and super admins."
+                    onRetry={() => handleNavigate('dashboard')}
+                    retryLabel="Return to Dashboard"
+                  />
+                </PageContainer>
+              )
+            )}
+            {currentTab === 'admin-rollover' && (
+              isUserAdmin(user) ? (
+                <AdminSettings initialTab="rollover" user={user} onNavigate={handleNavigate} />
+              ) : (
+                <PageContainer>
+                  <ErrorState
+                    title="Administrative Access Required"
+                    message="Academic year rollover is restricted to school administrators and super admins."
                     onRetry={() => handleNavigate('dashboard')}
                     retryLabel="Return to Dashboard"
                   />

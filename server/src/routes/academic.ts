@@ -29,6 +29,18 @@ import {
 
 const router = Router();
 
+function resolveClassYearScope(academicYearParam: unknown): number | null {
+  if (academicYearParam === 'all') return null;
+  if (academicYearParam !== undefined && String(academicYearParam).trim() !== '') {
+    const parsed = Number(academicYearParam);
+    if (Number.isInteger(parsed) && parsed > 0) return parsed;
+  }
+  const currentYear = db
+    .prepare('SELECT id FROM academic_years WHERE is_current = 1 ORDER BY id LIMIT 1')
+    .get() as { id: number } | undefined;
+  return currentYear ? Number(currentYear.id) : null;
+}
+
 // Academic Years
 router.get('/years', requireAuth, (req, res) => {
   const years = db.prepare('SELECT * FROM academic_years ORDER BY name DESC').all();
@@ -61,18 +73,26 @@ router.get('/grades', requireAuth, (req, res) => {
 
 // Classes list
 router.get('/classes', requireAuth, (req, res) => {
-  const { grade, section_id } = req.query;
+  const { grade, section_id, academic_year_id } = req.query;
+  const scopedYearId = resolveClassYearScope(academic_year_id);
 
   let query = `
     SELECT c.*, sec.name as section_name,
+      ay.name as academic_year_name,
       u.full_name as class_teacher_name,
-      (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = c.id AND e.status = 'enrolled') as student_count
+      (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = c.id AND e.status = 'enrolled' AND (c.academic_year_id IS NULL OR e.academic_year_id = c.academic_year_id)) as student_count
     FROM classes c
     LEFT JOIN sections sec ON c.section_id = sec.id
+    LEFT JOIN academic_years ay ON c.academic_year_id = ay.id
     LEFT JOIN staff u ON c.class_teacher_id = u.id
     WHERE 1=1
   `;
   const params: any[] = [];
+
+  if (scopedYearId !== null) {
+    query += ' AND (c.academic_year_id = ? OR c.academic_year_id IS NULL)';
+    params.push(scopedYearId);
+  }
 
   if (grade) {
     query += ' AND c.grade = ?';
@@ -678,6 +698,7 @@ router.patch('/enrollments/:id/drop', requireAuth, (req, res) => {
 router.get('/sections', requireAuth, (req, res) => {
   const user = req.user!;
   try {
+    const scopedYearId = resolveClassYearScope(req.query.academic_year_id);
     const sectionsSql = `
       SELECT s.*
       FROM sections s
@@ -692,15 +713,17 @@ router.get('/sections', requireAuth, (req, res) => {
 
     // Enrich each section with assigned classes and section heads
     for (const sec of visibleSections) {
-      // Assigned classes
+      // Assigned classes (scoped to active academic year)
       const secClasses = db.prepare(`
-        SELECT c.*, u.full_name as class_teacher_name,
-          (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = c.id AND e.status = 'enrolled') as student_count
+        SELECT c.*, ay.name as academic_year_name, u.full_name as class_teacher_name,
+          (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = c.id AND e.status = 'enrolled' AND (c.academic_year_id IS NULL OR e.academic_year_id = c.academic_year_id)) as student_count
         FROM classes c
+        LEFT JOIN academic_years ay ON c.academic_year_id = ay.id
         LEFT JOIN staff u ON c.class_teacher_id = u.id
         WHERE c.section_id = ?
+          AND (? IS NULL OR c.academic_year_id = ? OR c.academic_year_id IS NULL)
         ORDER BY c.grade ASC, c.name ASC
-      `).all(sec.id) as any[];
+      `).all(sec.id, scopedYearId, scopedYearId) as any[];
 
       for (const cls of secClasses) {
         const teachers = db.prepare(`
@@ -759,14 +782,17 @@ router.get('/sections/:id', requireAuth, (req, res) => {
     return;
   }
 
+  const scopedYearId = resolveClassYearScope(req.query.academic_year_id);
   const secClasses = db.prepare(`
-    SELECT c.*, u.full_name as class_teacher_name,
-      (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = c.id AND e.status = 'enrolled') as student_count
+    SELECT c.*, ay.name as academic_year_name, u.full_name as class_teacher_name,
+      (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = c.id AND e.status = 'enrolled' AND (c.academic_year_id IS NULL OR e.academic_year_id = c.academic_year_id)) as student_count
     FROM classes c
+    LEFT JOIN academic_years ay ON c.academic_year_id = ay.id
     LEFT JOIN staff u ON c.class_teacher_id = u.id
     WHERE c.section_id = ?
+      AND (? IS NULL OR c.academic_year_id = ? OR c.academic_year_id IS NULL)
     ORDER BY c.grade ASC, c.name ASC
-  `).all(sectionId) as any[];
+  `).all(sectionId, scopedYearId, scopedYearId) as any[];
 
   for (const cls of secClasses) {
     const teachers = db.prepare(`
@@ -1172,7 +1198,10 @@ router.get('/dashboard-summary', requireAuth, (req, res) => {
     return;
   }
   const today = requestedDate || getColomboCivilDate();
-  const currentYear = db.prepare('SELECT id FROM academic_years WHERE is_current = 1').get() as { id: number } | undefined;
+  const currentYear = db
+    .prepare('SELECT id, name, start_date, end_date FROM academic_years WHERE is_current = 1 ORDER BY id LIMIT 1')
+    .get() as { id: number; name: string; start_date: string; end_date: string } | undefined;
+  const activeYearId = currentYear ? Number(currentYear.id) : null;
 
   if (isAdminRole(user.role)) {
     // Principal (School-Wide View scoped to active academic year when configured)
@@ -1196,8 +1225,10 @@ router.get('/dashboard-summary', requireAuth, (req, res) => {
         SUM(CASE WHEN ar.status = 'excused' THEN 1 ELSE 0 END) as excused_count
       FROM attendance_sessions asess
       JOIN effective_daily_attendance ar ON asess.id = ar.session_id
+      JOIN classes c ON asess.class_id = c.id
       WHERE asess.date = ? AND asess.status = 'submitted'
-    `).get(today) as any;
+        AND (? IS NULL OR c.academic_year_id = ? OR c.academic_year_id IS NULL)
+    `).get(today, activeYearId, activeYearId) as any;
 
     const presentCount = Number(attStats?.present_count || 0);
     const absentCount = Number(attStats?.absent_count || 0);
@@ -1213,10 +1244,12 @@ router.get('/dashboard-summary', requireAuth, (req, res) => {
     const totalClasses = Number(totalClassesRow?.count || 0);
 
     const submittedClassesRow = db.prepare(`
-      SELECT COUNT(DISTINCT class_id) as count
-      FROM attendance_sessions
-      WHERE date = ? AND status = 'submitted'
-    `).get(today) as { count: number };
+      SELECT COUNT(DISTINCT asess.class_id) as count
+      FROM attendance_sessions asess
+      JOIN classes c ON asess.class_id = c.id
+      WHERE asess.date = ? AND asess.status = 'submitted'
+        AND (? IS NULL OR c.academic_year_id = ? OR c.academic_year_id IS NULL)
+    `).get(today, activeYearId, activeYearId) as { count: number };
     const submittedClassesCount = Number(submittedClassesRow?.count || 0);
     const unsubmittedClassesCount = Math.max(0, totalClasses - submittedClassesCount);
 
@@ -1230,12 +1263,13 @@ router.get('/dashboard-summary', requireAuth, (req, res) => {
     for (const sec of sections) {
       const secClasses = db.prepare(`
         SELECT c.id, c.name, c.grade,
-          (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = c.id AND e.status = 'enrolled') as student_count,
+          (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = c.id AND e.status = 'enrolled' AND (c.academic_year_id IS NULL OR e.academic_year_id = c.academic_year_id)) as student_count,
           (SELECT COUNT(*) FROM attendance_sessions asess WHERE asess.class_id = c.id AND asess.date = ? AND asess.status = 'submitted') as is_submitted
         FROM classes c
         WHERE c.section_id = ?
+          AND (? IS NULL OR c.academic_year_id = ? OR c.academic_year_id IS NULL)
         ORDER BY c.grade ASC, c.name ASC
-      `).all(today, sec.id) as any[];
+      `).all(today, sec.id, activeYearId, activeYearId) as any[];
 
       sec.classes_count = secClasses.length;
       sec.student_count = secClasses.reduce((sum, c) => sum + Number(c.student_count || 0), 0);
@@ -1252,7 +1286,8 @@ router.get('/dashboard-summary', requireAuth, (req, res) => {
         JOIN effective_daily_attendance ar ON asess.id = ar.session_id
         JOIN classes c ON asess.class_id = c.id
         WHERE asess.date = ? AND asess.status = 'submitted' AND c.section_id = ?
-      `).get(today, sec.id) as any;
+          AND (? IS NULL OR c.academic_year_id = ? OR c.academic_year_id IS NULL)
+      `).get(today, sec.id, activeYearId, activeYearId) as any;
 
       sec.present = Number(secAtt?.present || 0);
       sec.absent = Number(secAtt?.absent || 0);
@@ -1290,6 +1325,7 @@ router.get('/dashboard-summary', requireAuth, (req, res) => {
       role: 'admin',
       is_section_head: false,
       date: today,
+      currentAcademicYear: currentYear || null,
       stats: {
         totalStudents,
         totalClasses,
@@ -1320,7 +1356,7 @@ router.get('/dashboard-summary', requireAuth, (req, res) => {
   for (const cId of homeroomClassIds) {
     const cls = db.prepare(`
       SELECT c.id, c.name, c.grade, c.section_id, sec.name as section_name,
-        (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = c.id AND e.status = 'enrolled') as student_count,
+        (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = c.id AND e.status = 'enrolled' AND (c.academic_year_id IS NULL OR e.academic_year_id = c.academic_year_id)) as student_count,
         (SELECT COUNT(*) FROM attendance_sessions asess WHERE asess.class_id = c.id AND asess.date = ? AND asess.status = 'submitted') as is_submitted,
         (SELECT COUNT(*) FROM effective_daily_attendance ar JOIN attendance_sessions asess ON ar.session_id = asess.id WHERE asess.class_id = c.id AND asess.date = ? AND asess.status = 'submitted' AND ar.status = 'present') as present_count,
         (SELECT COUNT(*) FROM effective_daily_attendance ar JOIN attendance_sessions asess ON ar.session_id = asess.id WHERE asess.class_id = c.id AND asess.date = ? AND asess.status = 'submitted' AND ar.status = 'absent') as absent_count,
@@ -1366,12 +1402,13 @@ router.get('/dashboard-summary', requireAuth, (req, res) => {
     for (const sec of sections) {
       const secClasses = db.prepare(`
         SELECT c.id, c.name, c.grade,
-          (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = c.id AND e.status = 'enrolled') as student_count,
+          (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = c.id AND e.status = 'enrolled' AND (c.academic_year_id IS NULL OR e.academic_year_id = c.academic_year_id)) as student_count,
           (SELECT COUNT(*) FROM attendance_sessions asess WHERE asess.class_id = c.id AND asess.date = ? AND asess.status = 'submitted') as is_submitted
         FROM classes c
         WHERE c.section_id = ?
+          AND (? IS NULL OR c.academic_year_id = ? OR c.academic_year_id IS NULL)
         ORDER BY c.grade ASC, c.name ASC
-      `).all(today, sec.id) as any[];
+      `).all(today, sec.id, activeYearId, activeYearId) as any[];
 
       sec.classes_count = secClasses.length;
       sec.student_count = secClasses.reduce((sum, c) => sum + Number(c.student_count || 0), 0);
@@ -1388,7 +1425,8 @@ router.get('/dashboard-summary', requireAuth, (req, res) => {
         JOIN effective_daily_attendance ar ON asess.id = ar.session_id
         JOIN classes c ON asess.class_id = c.id
         WHERE asess.date = ? AND asess.status = 'submitted' AND c.section_id = ?
-      `).get(today, sec.id) as any;
+          AND (? IS NULL OR c.academic_year_id = ? OR c.academic_year_id IS NULL)
+      `).get(today, sec.id, activeYearId, activeYearId) as any;
 
       sec.present = Number(secAtt?.present || 0);
       sec.absent = Number(secAtt?.absent || 0);

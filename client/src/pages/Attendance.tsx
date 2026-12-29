@@ -1539,67 +1539,76 @@ export const Attendance: React.FC<AttendanceProps> = ({ user, onNavigate, regist
                 <Text fw={700} size="sm" c="var(--text-main)">
                   {currentClass?.name || `Class ${selectedClassId}`}
                 </Text>
-                <Badge
-                  color={isSubmittedState ? 'green' : existingSession ? 'yellow' : 'gray'}
-                  variant="light"
-                  size="sm"
+                <Text
+                  span
+                  size="xs"
+                  fw={700}
+                  tt="uppercase"
+                  c={isSubmittedState ? 'green' : existingSession ? 'yellow.8' : 'dimmed'}
+                  style={{ letterSpacing: '0.04em' }}
                 >
                   {isSubmittedState
                     ? `Final (Rev ${serverRevision})`
                     : existingSession
                     ? `Draft (Rev ${serverRevision})`
                     : 'Not Recorded'}
-                </Badge>
+                </Text>
               </Group>
 
               {/* Quick Roll Actions & Class Switcher */}
               {canManageSelectedClass ? (
-                <Group gap="xs" align="center">
-                  <Button.Group>
-                    <Button
-                      size="xs"
-                      variant="light"
-                      color="teal"
-                      leftSection={<CheckCircle2 size={13} />}
-                      onClick={() => handleMarkAll('present')}
-                      title="Mark all enrolled students as Present"
-                    >
-                      All Present
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="light"
-                      color="red"
-                      leftSection={<XCircle size={13} />}
-                      onClick={() => handleMarkAll('absent')}
-                      title="Mark all enrolled students as Absent"
-                    >
-                      All Absent
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="default"
-                      leftSection={<RotateCcw size={13} />}
-                      onClick={() => {
-                        const hasMarks = Object.values(attendanceMap).some(
-                          (r: any) => r?.status === 'present' || r?.status === 'absent'
-                        );
-                        if (hasMarks) {
-                          setClearConfirmOpen(true);
-                        } else {
-                          toast.showInfo('All students are already unmarked.');
-                        }
-                      }}
-                      title="Reset all students to Unmarked"
-                    >
-                      Clear
-                    </Button>
-                  </Button.Group>
+                <Group gap={6} align="center" wrap="nowrap">
+                  <Button
+                    size="xs"
+                    variant="subtle"
+                    color="teal"
+                    leftSection={<CheckCircle2 size={13} />}
+                    onClick={() => handleMarkAll('present')}
+                    title="Mark all enrolled students as Present"
+                  >
+                    All Present
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="subtle"
+                    color="red"
+                    leftSection={<XCircle size={13} />}
+                    onClick={() => handleMarkAll('absent')}
+                    title="Mark all enrolled students as Absent"
+                  >
+                    All Absent
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="subtle"
+                    color="gray"
+                    leftSection={<RotateCcw size={13} />}
+                    onClick={() => {
+                      const hasMarks = Object.values(attendanceMap).some(
+                        (r: any) => r?.status === 'present' || r?.status === 'absent'
+                      );
+                      if (hasMarks) {
+                        setClearConfirmOpen(true);
+                      } else {
+                        toast.showInfo('All students are already unmarked.');
+                      }
+                    }}
+                    title="Reset all students to Unmarked"
+                  >
+                    Clear
+                  </Button>
                 </Group>
               ) : (
-                <Badge color={isPastDateLockedForTeacher ? 'orange' : 'gray'} variant="light" size="sm">
+                <Text
+                  span
+                  size="xs"
+                  fw={700}
+                  tt="uppercase"
+                  c={isPastDateLockedForTeacher ? 'orange' : 'dimmed'}
+                  style={{ letterSpacing: '0.04em' }}
+                >
                   {isPastDateLockedForTeacher ? 'Past Date Locked (Read-Only)' : 'Read-Only Oversight'}
-                </Badge>
+                </Text>
               )}
             </Group>
           </Paper>

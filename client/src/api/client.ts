@@ -273,8 +273,13 @@ export const api = {
   getAcademicTerms: (academicYearId?: number) =>
     apiFetch(`/api/academic/terms${academicYearId ? `?academic_year_id=${academicYearId}` : ''}`),
   getGrades: () => apiFetch('/api/academic/grades'),
-  getClasses: (grade?: number) =>
-    apiFetch(`/api/academic/classes${grade ? `?grade=${grade}` : ''}`),
+  getClasses: (grade?: number, academicYearId?: number | 'all') => {
+    const params = new URLSearchParams();
+    if (grade) params.set('grade', String(grade));
+    if (academicYearId !== undefined) params.set('academic_year_id', String(academicYearId));
+    const qs = params.toString();
+    return apiFetch(`/api/academic/classes${qs ? `?${qs}` : ''}`);
+  },
   getClassRoster: (classId: number) =>
     apiFetch(`/api/academic/classes/${classId}/roster`),
   getSubjects: (gradeLevel?: string) =>
@@ -840,6 +845,43 @@ export const api = {
   }) =>
     apiFetch('/api/admin/settings/academic-period', {
       method: 'PUT',
+      body: JSON.stringify(payload)
+    }),
+  activateAcademicPeriod: (id: number) =>
+    apiFetch(`/api/admin/settings/academic-period/${id}/activate`, {
+      method: 'PUT'
+    }),
+  saveAcademicTerms: (
+    id: number,
+    terms: Array<{
+      term_number: number;
+      name: string;
+      start_date?: string | null;
+      end_date?: string | null;
+      is_current?: boolean | number;
+    }>
+  ) =>
+    apiFetch(`/api/admin/settings/academic-period/${id}/terms`, {
+      method: 'PUT',
+      body: JSON.stringify({ terms })
+    }),
+
+  // Academic Year Rollover (Admin / Super Admin only)
+  getRolloverPreview: (sourceYearId: number, targetYearId: number) =>
+    apiFetch(`/api/admin/rollover/preview?source_year_id=${sourceYearId}&target_year_id=${targetYearId}`),
+  executeRollover: (payload: {
+    sourceYearId: number;
+    targetYearId: number;
+    cloneClasses?: boolean;
+    copyTeacherAssignments?: boolean;
+    activateTargetYear?: boolean;
+    createPreRolloverBackup?: boolean;
+    allowIncremental?: boolean;
+    classActions?: Array<{ sourceClassId: number; action: string; targetClassId?: number | null }>;
+    studentOverrides?: Array<{ studentId: number; action: string; targetClassId?: number | null }>;
+  }) =>
+    apiFetch('/api/admin/rollover/execute', {
+      method: 'POST',
       body: JSON.stringify(payload)
     }),
 

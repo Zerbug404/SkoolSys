@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { db } from '../db/database.js';
-import { requireAuth, requireRole, getUserAssignments, isAdminRole, canAccessStudent } from '../middleware/auth.js';
+import { requireAuth, requireRole, getUserAssignments, isAdminRole, canAccessStudent, canAccessClass } from '../middleware/auth.js';
 import { logAudit, logAuditTx } from '../utils/audit.js';
 import { getColomboCivilDate, isValidCivilDate } from '../utils/dateUtils.js';
 import { recalculateClassRollNumbers, recalculateAllClasses } from '../services/rollNumberService.js';
@@ -60,11 +60,14 @@ router.get('/', requireAuth, (req, res) => {
       const activeAuths = getActiveStaffAuthorizations(user.id, currentYear.id).filter((a) =>
         ['principal', 'vice_principal_academic', 'section_head'].includes(a.auth_role)
       );
-      if (activeAuths.length > 0) {
+      if (activeAuths.length > 0 || assignments.sectionHeadSectionIds.length > 0) {
         const yearClasses = db
-          .prepare('SELECT id, grade FROM classes WHERE academic_year_id = ?')
-          .all(currentYear.id) as Array<{ id: number; grade: number }>;
+          .prepare('SELECT id, grade, section_id FROM classes WHERE academic_year_id = ?')
+          .all(currentYear.id) as Array<{ id: number; grade: number; section_id: number | null }>;
         for (const cls of yearClasses) {
+          if (cls.section_id && assignments.sectionHeadSectionIds.includes(Number(cls.section_id))) {
+            accessibleClassIds.add(Number(cls.id));
+          }
           if (activeAuths.some((a) => doesBandCoverGrade(a.grade_band, cls.grade))) {
             accessibleClassIds.add(Number(cls.id));
           }
@@ -303,8 +306,8 @@ router.get('/:id', requireAuth, (req, res) => {
 });
 
 
-// Create Student (Admin only)
-router.post('/', requireAuth, requireRole(['admin', 'super_admin']), (req, res) => {
+// Create Student (Admin, Super Admin, Sectional Head, and assigned Teacher)
+router.post('/', requireAuth, requireRole(['admin', 'super_admin', 'section_head', 'teacher']), (req, res) => {
   const {
     admission_no,
     full_name,
@@ -380,6 +383,10 @@ router.post('/', requireAuth, requireRole(['admin', 'super_admin']), (req, res) 
     res.status(400).json({ error: 'The selected class is outside the active academic year.' });
     return;
   }
+  if (!isAdminRole(req.user!.role) && !canAccessClass(req.user!, targetClassId)) {
+    res.status(403).json({ error: 'Access denied. You can only add students to your assigned classes or sections.' });
+    return;
+  }
 
   let newStudentId: number;
   let assignedRoll: number | undefined;
@@ -449,8 +456,8 @@ router.post('/', requireAuth, requireRole(['admin', 'super_admin']), (req, res) 
   res.status(201).json({ success: true, studentId: newStudentId, roll_number: assignedRoll });
 });
 
-// Update Student (Admin only)
-router.put('/:id', requireAuth, requireRole(['admin', 'super_admin']), (req, res) => {
+// Update Student (Admin, Super Admin, Sectional Head, and assigned Teacher)
+router.put('/:id', requireAuth, requireRole(['admin', 'super_admin', 'section_head', 'teacher']), (req, res) => {
   const studentId = Number(req.params.id);
   const {
     admission_no,
@@ -474,6 +481,10 @@ router.put('/:id', requireAuth, requireRole(['admin', 'super_admin']), (req, res
     res.status(404).json({ error: 'Student not found.' });
     return;
   }
+  if (!isAdminRole(req.user!.role) && !canAccessStudent(req.user!, studentId)) {
+    res.status(403).json({ error: 'Access denied. You can only edit students in your assigned classes or sections.' });
+    return;
+  }
   if (dob !== undefined && dob !== current.dob && !validBirthDate(dob)) {
     res.status(400).json({ error: 'Enter a valid date of birth in YYYY-MM-DD format.' });
     return;
@@ -484,6 +495,10 @@ router.put('/:id', requireAuth, requireRole(['admin', 'super_admin']), (req, res
   if (classProvided && (!currentYear || !Number.isSafeInteger(targetClassId) ||
       !db.prepare('SELECT 1 FROM classes WHERE id = ? AND academic_year_id = ?').get(targetClassId, currentYear.id))) {
     res.status(400).json({ error: 'Select a valid class in the active academic year.' });
+    return;
+  }
+  if (!isAdminRole(req.user!.role) && targetClassId && !canAccessClass(req.user!, targetClassId)) {
+    res.status(403).json({ error: 'Access denied. You cannot assign a student to a class outside your assigned scope.' });
     return;
   }
 

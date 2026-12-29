@@ -107,6 +107,14 @@ router.get('/overview', requireAuth, (req, res) => {
       ? allSections
       : allSections.filter((s: any) => canAccessSection(user, s.id));
 
+    const activeYearRow = (
+      db
+        .prepare('SELECT id FROM academic_years WHERE start_date <= ? AND end_date >= ? ORDER BY is_current DESC LIMIT 1')
+        .get(activeDate, activeDate) ||
+      db.prepare('SELECT id FROM academic_years WHERE is_current = 1 ORDER BY id LIMIT 1').get()
+    ) as { id: number } | undefined;
+    const activeYearId = activeYearRow ? Number(activeYearRow.id) : null;
+
     let totalClasses = 0;
     let teachingCount = 0;
     let notTeachingCount = 0;
@@ -121,8 +129,9 @@ router.get('/overview', requireAuth, (req, res) => {
         FROM classes c
         LEFT JOIN staff u ON c.class_teacher_id = u.id
         WHERE c.section_id = ?
+          AND (? IS NULL OR c.academic_year_id = ? OR c.academic_year_id IS NULL)
         ORDER BY c.grade ASC, c.name ASC
-      `).all(sec.id) as any[];
+      `).all(sec.id, activeYearId, activeYearId) as any[];
 
       const classesWithStatus = classes.map((cls: any) => {
         totalClasses++;
@@ -183,8 +192,9 @@ router.get('/overview', requireAuth, (req, res) => {
         FROM classes c
         LEFT JOIN staff u ON c.class_teacher_id = u.id
         WHERE c.section_id IS NULL
+          AND (? IS NULL OR c.academic_year_id = ? OR c.academic_year_id IS NULL)
         ORDER BY c.grade ASC, c.name ASC
-      `).all() as any[];
+      `).all(activeYearId, activeYearId) as any[];
 
       unassignedClasses = unassigned.map((cls: any) => {
         let statusRecord: any = null;
@@ -673,6 +683,14 @@ router.get('/export', requireAuth, (req, res) => {
       class_teacher_name: string | null;
     }> = [];
 
+    const exportYearRow = (
+      db
+        .prepare('SELECT id FROM academic_years WHERE start_date <= ? AND end_date >= ? ORDER BY is_current DESC LIMIT 1')
+        .get(rangeStart, rangeStart) ||
+      db.prepare('SELECT id FROM academic_years WHERE is_current = 1 ORDER BY id LIMIT 1').get()
+    ) as { id: number } | undefined;
+    const exportYearId = exportYearRow ? Number(exportYearRow.id) : null;
+
     if (sectionIds.length > 0) {
       const placeholders = sectionIds.map(() => '?').join(',');
       classes = db.prepare(`
@@ -680,8 +698,9 @@ router.get('/export', requireAuth, (req, res) => {
         FROM classes c
         LEFT JOIN staff u ON c.class_teacher_id = u.id
         WHERE c.section_id IN (${placeholders})
+          AND (? IS NULL OR c.academic_year_id = ? OR c.academic_year_id IS NULL)
         ORDER BY c.grade ASC, c.name ASC
-      `).all(...sectionIds) as typeof classes;
+      `).all(...sectionIds, exportYearId, exportYearId) as typeof classes;
     }
 
     if (isAdminRole(user.role) && sectionFilter === null) {
@@ -690,8 +709,9 @@ router.get('/export', requireAuth, (req, res) => {
         FROM classes c
         LEFT JOIN staff u ON c.class_teacher_id = u.id
         WHERE c.section_id IS NULL
+          AND (? IS NULL OR c.academic_year_id = ? OR c.academic_year_id IS NULL)
         ORDER BY c.grade ASC, c.name ASC
-      `).all() as typeof classes;
+      `).all(exportYearId, exportYearId) as typeof classes;
       classes = [...classes, ...unassigned];
     }
 

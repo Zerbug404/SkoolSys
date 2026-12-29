@@ -234,7 +234,7 @@
 .sidebar-footer {
   padding: 0.85rem 0.9rem;
   border-top: 1px solid var(--border-color);
-  background-color: var(--bg-subtle);
+  background-color: transparent;
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
@@ -246,19 +246,21 @@
   gap: 0.65rem;
   min-width: 0;
   cursor: pointer;
-  padding: 0.4rem;
+  padding: 0.35rem 0.4rem;
   border-radius: var(--radius-sm, 6px);
-  transition: all var(--transition-fast);
+  border: 1px solid transparent;
+  background-color: transparent;
+  transition: background-color var(--transition-fast);
   user-select: none;
 }
 
 .user-snippet:hover {
-  background-color: var(--bg-surface-hover, rgba(30, 58, 138, 0.06));
+  background-color: var(--bg-subtle);
 }
 
 .user-snippet--active {
-  background-color: var(--primary-light, #eff6ff);
-  border: 1px solid var(--primary-border, #bfdbfe);
+  background-color: transparent;
+  border-color: transparent;
 }
 
 .user-collapsed-icon {

@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Menu,
-  ShieldCheck,
   WifiOff,
   Sun,
   Moon,
@@ -14,6 +13,7 @@ import {
 import { Tooltip } from '@mantine/core';
 import { api } from '../api/client';
 import { getUnsyncedWorkSummary, UnsyncedWorkSummary } from '../api/offlineQueue';
+import { getColomboCivilDate } from '../utils/dateUtils';
 import './navbar.css';
 
 interface NavbarProps {
@@ -45,7 +45,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   });
 
   const [nodeStatus, setNodeStatus] = useState<'connected' | 'disconnected' | 'checking'>('checking');
-  const [academicPeriodStr, setAcademicPeriodStr] = useState<string>('Academic Year 2026 • Term 1 Assessment Period');
+  const [academicPeriodStr, setAcademicPeriodStr] = useState<string>(
+    () => `Academic Year ${getColomboCivilDate().slice(0, 4)} • Assessment Period`
+  );
   const [syncSummary, setSyncSummary] = useState<UnsyncedWorkSummary | null>(null);
 
   // Poll real IndexedDB offline queue state without duplicating sources
@@ -141,7 +143,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         }
       } catch {
         if (isMounted) {
-          setAcademicPeriodStr('Academic Year 2026 • Term 1 Assessment Period');
+          setAcademicPeriodStr(`Academic Year ${getColomboCivilDate().slice(0, 4)} • Assessment Period`);
         }
       }
     };
@@ -249,18 +251,6 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span className="sync-chip-dot" />
               <CheckCircle2 size={13} />
               <span>Online • Synced</span>
-            </div>
-          </Tooltip>
-        )}
-
-        {/* Administrator Role Pill */}
-        {(user?.role === 'admin' || user?.role === 'super_admin') && (
-          <Tooltip label={user?.role === 'super_admin' ? 'Logged in as Super Admin (Developer)' : 'Logged in with Administrator privileges'} withArrow>
-            <div
-              className="navbar-admin-pill badge"
-            >
-              <ShieldCheck size={13} />
-              <span>{user?.role === 'super_admin' ? 'Super Admin' : 'Administrator'}</span>
             </div>
           </Tooltip>
         )}

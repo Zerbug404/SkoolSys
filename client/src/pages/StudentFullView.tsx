@@ -25,7 +25,6 @@ import {
   Box,
   Divider,
   Alert,
-  Badge,
   Button,
   TextInput,
   Select,
@@ -56,10 +55,11 @@ interface HeatmapProps {
 
 const AttendanceContributionHeatmap: React.FC<HeatmapProps> = ({
   history = [],
-  academicYear = '2026',
+  academicYear,
   stats
 }) => {
-  const year = parseInt(academicYear, 10) || 2026;
+  const fallbackYear = parseInt(getColomboCivilDate().slice(0, 4), 10);
+  const year = parseInt(academicYear || '', 10) || fallbackYear;
   const rate = stats?.attendanceRate ?? null;
 
   // Build attendance map keyed by date 'YYYY-MM-DD'
@@ -394,13 +394,23 @@ export const StudentFullView: React.FC<StudentFullViewProps> = ({
   const [editError, setEditError] = useState<string | null>(null);
   const [selectedGrade, setSelectedGrade] = useState<string>('6');
 
-  // Grade options 6 to 13
+  // Grade options derived from accessible classes (including student's current grade if loaded)
   const gradeOptions = useMemo(() => {
-    return [6, 7, 8, 9, 10, 11, 12, 13].map((g) => ({
+    const gradeSet = new Set<number>(
+      classes
+        .map((c) => Number(c.grade))
+        .filter((g) => Number.isInteger(g) && g >= 6 && g <= 13)
+    );
+    const currentGrade = Number(data?.student?.grade);
+    if (Number.isInteger(currentGrade) && currentGrade >= 6 && currentGrade <= 13) {
+      gradeSet.add(currentGrade);
+    }
+    const gradesToShow = gradeSet.size > 0 ? Array.from(gradeSet).sort((a, b) => a - b) : [6, 7, 8, 9, 10, 11, 12, 13];
+    return gradesToShow.map((g) => ({
       value: String(g),
       label: `Grade ${g}`
     }));
-  }, []);
+  }, [classes, data?.student?.grade]);
 
   // Filter classes by selected grade for edit modal
   const filteredEditClasses = useMemo(() => {
@@ -677,9 +687,9 @@ export const StudentFullView: React.FC<StudentFullViewProps> = ({
               </div>
             </Group>
 
-            <Badge variant="light" color="blue" size="lg">
-              Academic Year {student.academic_year || '2026'}
-            </Badge>
+            <Text span size="xs" fw={700} tt="uppercase" c="blue" style={{ letterSpacing: '0.04em' }}>
+              Academic Year {student.academic_year || getColomboCivilDate().slice(0, 4)}
+            </Text>
           </Group>
         </Paper>
 
@@ -960,7 +970,7 @@ export const StudentFullView: React.FC<StudentFullViewProps> = ({
             <span>Print Student Dossier</span>
           </button>
 
-          {(user?.role === 'admin' || user?.role === 'super_admin') && (
+          {(user?.role === 'admin' || user?.role === 'super_admin' || user?.role === 'section_head' || user?.role === 'teacher') && (
             <button
               type="button"
               onClick={() => {
@@ -1203,7 +1213,9 @@ export const StudentFullView: React.FC<StudentFullViewProps> = ({
 
             <div className="dossier-data-row">
               <span className="dossier-data-label">Current Academic Year:</span>
-              <span className="dossier-data-value">{student.academic_year || '2026'}</span>
+              <span className="dossier-data-value">
+                {student.academic_year || getColomboCivilDate().slice(0, 4)}
+              </span>
             </div>
           </div>
         </div>
@@ -1212,7 +1224,7 @@ export const StudentFullView: React.FC<StudentFullViewProps> = ({
       {/* Daily Attendance History Log: Annual Contribution Heatmap (like GitHub) */}
       <AttendanceContributionHeatmap
         history={attendance?.history || []}
-        academicYear={student?.academic_year_name || '2026'}
+        academicYear={student?.academic_year_name || student?.academic_year || getColomboCivilDate().slice(0, 4)}
         stats={attendance}
       />
     </div>

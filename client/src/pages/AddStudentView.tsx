@@ -32,6 +32,7 @@ import {
 import { useForm, isNotEmpty } from '@mantine/form';
 import { api } from '../api/client';
 import { UnsavedChangesModal } from '../components/UnsavedChangesModal';
+import { getColomboCivilDate } from '../utils/dateUtils';
 
 interface AddStudentViewProps {
   onBack: () => void;
@@ -51,19 +52,47 @@ export const AddStudentView: React.FC<AddStudentViewProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [successInfo, setSuccessInfo] = useState<{ studentId: number; rollNumber?: number; className?: string } | null>(null);
+  const [activeYearName, setActiveYearName] = useState<string>(() => getColomboCivilDate().slice(0, 4));
+
+  useEffect(() => {
+    let mounted = true;
+    api.getAcademicYears()
+      .then((res) => {
+        if (!mounted) return;
+        const years = res?.years || [];
+        const current = years.find((y: any) => Number(y.is_current) === 1) || years[0];
+        if (current?.name) {
+          setActiveYearName(String(current.name));
+        }
+      })
+      .catch(() => {
+        // Keep Colombo civil year fallback
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   // Unsaved changes modal state & navigation guards
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [pendingLeaveAction, setPendingLeaveAction] = useState<(() => void) | null>(null);
   const isBypassingGuardRef = useRef(false);
 
-  // Grade selection (Grades 6 to 13)
+  // Grade selection derived from accessible classes (fallback Grades 6 to 13)
   const gradeOptions = useMemo(() => {
-    return [6, 7, 8, 9, 10, 11, 12, 13].map((g) => ({
+    const classGrades = Array.from(
+      new Set(
+        classes
+          .map((c) => Number(c.grade))
+          .filter((g) => Number.isInteger(g) && g >= 6 && g <= 13)
+      )
+    ).sort((a, b) => a - b);
+    const gradesToShow = classGrades.length > 0 ? classGrades : [6, 7, 8, 9, 10, 11, 12, 13];
+    return gradesToShow.map((g) => ({
       value: String(g),
       label: `Grade ${g}`
     }));
-  }, []);
+  }, [classes]);
 
   const form = useForm({
     mode: 'controlled',
@@ -124,6 +153,24 @@ export const AddStudentView: React.FC<AddStudentViewProps> = ({
         label: c.name
       }));
   }, [classes, form.values.grade]);
+
+  const { setFieldValue } = form;
+  const currentGradeVal = form.values.grade;
+  const currentClassIdVal = form.values.class_id;
+
+  useEffect(() => {
+    if (gradeOptions.length === 0) return;
+    if (!gradeOptions.some((g) => g.value === currentGradeVal)) {
+      setFieldValue('grade', gradeOptions[0].value);
+      setFieldValue('class_id', '');
+    }
+  }, [gradeOptions, currentGradeVal, setFieldValue]);
+
+  useEffect(() => {
+    if (availableClasses.length === 1 && !currentClassIdVal) {
+      setFieldValue('class_id', availableClasses[0].value);
+    }
+  }, [availableClasses, currentClassIdVal, setFieldValue]);
 
   // Handle grade change and reset class if it doesn't belong to the selected grade
   const handleGradeChange = (gradeVal: string | null) => {
@@ -272,9 +319,9 @@ export const AddStudentView: React.FC<AddStudentViewProps> = ({
             </div>
           </Group>
 
-          <Badge variant="light" color="blue" size="lg">
-            Academic Year 2026
-          </Badge>
+          <Text span size="xs" fw={700} tt="uppercase" c="blue" style={{ letterSpacing: '0.04em' }}>
+            Academic Year {activeYearName}
+          </Text>
         </Group>
       </Paper>
 

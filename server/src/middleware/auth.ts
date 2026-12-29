@@ -67,20 +67,33 @@ declare global {
 }
 
 export function getUserAssignments(userId: number) {
+  let activeYearId: number | null = null;
+  try {
+    const activeYearRow = db
+      .prepare('SELECT id FROM academic_years WHERE is_current = 1 ORDER BY id LIMIT 1')
+      .get() as { id: number } | undefined;
+    activeYearId = activeYearRow ? Number(activeYearRow.id) : null;
+  } catch {
+    activeYearId = null;
+  }
+
   const classAssignments = db.prepare(`
     SELECT ta.class_id, c.name as class_name, c.grade, ta.assignment_type, ta.subject_id, s.name as subject_name, s.code as subject_code
     FROM teacher_assignments ta
     JOIN classes c ON ta.class_id = c.id
     LEFT JOIN subjects s ON ta.subject_id = s.id
-    WHERE ta.teacher_id = ? AND (ta.academic_year_id IS NULL OR ta.academic_year_id = c.academic_year_id)
-  `).all(userId) as any[];
+    WHERE ta.teacher_id = ?
+      AND (ta.academic_year_id IS NULL OR ta.academic_year_id = c.academic_year_id)
+      AND (? IS NULL OR c.academic_year_id = ? OR c.academic_year_id IS NULL)
+  `).all(userId, activeYearId, activeYearId) as any[];
 
-  // Also check if user is direct class_teacher_id in classes table
+  // Also check if user is direct class_teacher_id in classes table (scoped to active academic year)
   const directClasses = db.prepare(`
     SELECT id as class_id, name as class_name, grade
     FROM classes
     WHERE class_teacher_id = ?
-  `).all(userId) as any[];
+      AND (? IS NULL OR academic_year_id = ? OR academic_year_id IS NULL)
+  `).all(userId, activeYearId, activeYearId) as any[];
 
   const assignedClassIds = new Set<number>();
   const classTeacherClassIds = new Set<number>();
@@ -115,7 +128,8 @@ export function getUserAssignments(userId: number) {
       const sectionClasses = db.prepare(`
         SELECT id FROM classes
         WHERE section_id IN (${placeholders})
-      `).all(...sectionHeadSectionIds) as any[];
+          AND (? IS NULL OR academic_year_id = ? OR academic_year_id IS NULL)
+      `).all(...sectionHeadSectionIds, activeYearId, activeYearId) as any[];
       sectionClasses.forEach((c: any) => {
         assignedClassIds.add(Number(c.id));
       });
@@ -182,7 +196,7 @@ export function canAccessStudent(user: AuthUser, studentId: number): boolean {
   if (isAdminRole(user.role)) return true;
 
   const enrollment = db.prepare(`
-    SELECT e.class_id, e.academic_year_id, c.grade
+    SELECT e.class_id, e.academic_year_id, c.grade, c.section_id
     FROM enrollments e
     JOIN classes c ON e.class_id = c.id AND c.academic_year_id = e.academic_year_id
     JOIN academic_years ay ON ay.id = e.academic_year_id AND ay.is_current = 1
@@ -196,6 +210,9 @@ export function canAccessStudent(user: AuthUser, studentId: number): boolean {
 
   const assignments = getUserAssignments(user.id);
   if (assignments.assignedClassIds.includes(Number(enrollment.class_id))) return true;
+  if (enrollment.section_id && assignments.sectionHeadSectionIds.includes(Number(enrollment.section_id))) {
+    return true;
+  }
 
   if (enrollment.academic_year_id) {
     const auths = getActiveStaffAuthorizations(user.id, enrollment.academic_year_id);

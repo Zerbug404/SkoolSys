@@ -21,7 +21,6 @@ import {
   Select,
   SegmentedControl,
   Button,
-  Badge,
   Alert,
   Paper,
   Table,
@@ -399,7 +398,7 @@ export const UserManagement: React.FC<UserManagementProps> = ({ user: propUser, 
             <Group gap="xs">
               <Clock size={18} color="#d97706" />
               <Text fw={650}>Pending Google Access Requests</Text>
-              <Badge color="amber" variant="light">{filteredPending.length}</Badge>
+              <Text span size="sm" fw={700} c="yellow.8">{filteredPending.length}</Text>
             </Group>
             <Text size="xs" c="dimmed" mt={4}>
               Verify the applicant's identity through a known school contact before linking their Google account to a staff profile.
@@ -435,9 +434,12 @@ export const UserManagement: React.FC<UserManagementProps> = ({ user: propUser, 
                         <Group gap={6}>
                           <Text size="sm" fw={600}>{reqItem.submitted_full_name}</Text>
                           {reqItem.duplicateNameWarning && (
-                            <Badge color="amber" variant="light" size="xs" leftSection={<AlertTriangle size={11} />}>
-                              Duplicate name match
-                            </Badge>
+                            <Group gap={4} style={{ color: '#d97706' }}>
+                              <AlertTriangle size={12} />
+                              <Text span size="xs" fw={700} tt="uppercase" style={{ letterSpacing: '0.03em' }}>
+                                Duplicate name match
+                              </Text>
+                            </Group>
                           )}
                         </Group>
                         <Text size="xs" c="dimmed">
@@ -530,9 +532,16 @@ export const UserManagement: React.FC<UserManagementProps> = ({ user: propUser, 
                       <Table.Tr key={acc.id}>
                         <Table.Td>
                           <Group gap={6}>
-                            <Badge size="xs" variant="outline" color={acc.provider === 'google' ? 'blue' : 'gray'}>
+                            <Text
+                              span
+                              size="xs"
+                              fw={700}
+                              tt="uppercase"
+                              c={acc.provider === 'google' ? 'blue' : 'dimmed'}
+                              style={{ letterSpacing: '0.04em' }}
+                            >
                               {acc.provider === 'google' ? 'Google' : 'Legacy'}
-                            </Badge>
+                            </Text>
                             <Text size="sm" fw={600}>{acc.email_snapshot || acc.display_name || `Account #${acc.id}`}</Text>
                           </Group>
                           <Text size="xs" c="dimmed">
@@ -555,21 +564,24 @@ export const UserManagement: React.FC<UserManagementProps> = ({ user: propUser, 
                           )}
                         </Table.Td>
                         <Table.Td>
-                          <Badge
-                            size="sm"
-                            variant="light"
-                            color={
+                          <Text
+                            span
+                            size="xs"
+                            fw={700}
+                            tt="uppercase"
+                            c={
                               acc.status === 'active'
                                 ? 'green'
                                 : acc.status === 'pending_approval'
-                                ? 'yellow'
+                                ? 'yellow.8'
                                 : acc.status === 'unlinked'
                                 ? 'blue'
                                 : 'red'
                             }
+                            style={{ letterSpacing: '0.04em' }}
                           >
                             {acc.status.replace('_', ' ')}
-                          </Badge>
+                          </Text>
                         </Table.Td>
                         <Table.Td>
                           <Text size="xs" c="dimmed">
@@ -707,7 +719,9 @@ export const UserManagement: React.FC<UserManagementProps> = ({ user: propUser, 
                         {selectedStaff.staff_id || `ID-${selectedStaff.id}`} · {cleanStaffDisplayName(selectedStaff.full_name)}
                       </Text>
                     </Group>
-                    <Badge size="xs" color="gray" variant="light">{getRoleDisplayLabel(selectedStaff.role)}</Badge>
+                    <Text span size="xs" fw={700} tt="uppercase" c="dimmed" style={{ letterSpacing: '0.04em' }}>
+                      {getRoleDisplayLabel(selectedStaff.role)}
+                    </Text>
                   </Group>
 
                   {selectedStaffDuplicateName && (

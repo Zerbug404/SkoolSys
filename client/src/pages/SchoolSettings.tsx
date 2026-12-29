@@ -623,10 +623,11 @@ export const SchoolSettings: React.FC<SchoolSettingsProps> = ({ user, onNavigate
             </Group>
           </div>
 
-          <Group gap="xs">
-            <Badge size="md" variant="light" color="blue" leftSection={<ShieldCheck size={14} />}>
+          <Group gap={6} c="blue">
+            <ShieldCheck size={14} />
+            <Text span size="xs" fw={700} tt="uppercase" style={{ letterSpacing: '0.04em' }}>
               Principal / Administrator
-            </Badge>
+            </Text>
           </Group>
         </div>
 

@@ -289,31 +289,28 @@ describe('Students Check, Bulk CSV Import (Create/Update) & RBAC Export Playwrig
     assert.ok(adminExportCsv.includes('Guardian Name'));
     assert.ok(adminExportCsv.includes('00455'));
 
-    // 5. Class Teacher RBAC Check (Basic Roster Export only, no Bulk Import button)
+    // 5. Class Teacher RBAC Check (Can Add & Edit Student, NO Export/Bulk Import/Check Registry)
     await logoutViaUi();
     await loginViaUi('nimali.perera@skoolsys.edu', 'teacher123');
     await page.locator('.nav-item').filter({ hasText: 'Students' }).click();
     await page.waitForSelector('.students-table', { timeout: 10000 });
 
     assert.equal(await page.locator('button:has-text("Bulk CSV Import")').count(), 0);
-    assert.equal(await page.locator('button:has-text("Add New Student")').count(), 0);
-    await page.locator('button:has-text("Export Roster CSV")').click();
-    const ctExportDialog = page.locator('[role="dialog"]').last();
-    assert.equal(await ctExportDialog.getByText('Full Student Registry').count(), 0);
-    const [ctExportRes] = await Promise.all([
-      page.waitForResponse((r) => r.url().includes('/api/students/export') && r.status() === 200),
-      ctExportDialog.locator('button:has-text("Download CSV")').click()
-    ]);
-    const ctExportCsv = await ctExportRes.text();
-    assert.ok(!ctExportCsv.includes('Guardian Name'), 'Class teacher roster export must redact guardian info');
+    assert.equal(await page.locator('button:has-text("Export")').count(), 0);
+    assert.equal(await page.locator('button:has-text("Check Registry")').count(), 0);
+    assert.equal(await page.locator('button:has-text("Add New Student")').count(), 1);
 
-    // 6. Subject-only Teacher RBAC Check (Export hidden)
+    await page.locator('.students-table tbody tr').first().locator('button:has-text("View")').click();
+    await page.locator('button:has-text("Edit Student Record")').waitFor({ state: 'visible', timeout: 8000 });
+
+    // 6. Section Head RBAC Check (Can Add & Edit Student, NO Export/Bulk Import)
     await logoutViaUi();
-    await loginViaUi('subject.only@skoolsys.edu', 'teacher123');
+    await loginViaUi('sh.junior@skoolsys.edu', 'teacher123');
     await page.locator('.nav-item').filter({ hasText: 'Students' }).click();
     await page.waitForSelector('.students-table', { timeout: 10000 });
     assert.equal(await page.locator('button:has-text("Export")').count(), 0);
     assert.equal(await page.locator('button:has-text("Bulk CSV Import")').count(), 0);
+    assert.equal(await page.locator('button:has-text("Add New Student")').count(), 1);
 
     assert.equal(pageErrors.length, 0, `Unexpected browser runtime errors: ${pageErrors.join('; ')}`);
   });

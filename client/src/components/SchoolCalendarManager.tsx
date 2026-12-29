@@ -15,7 +15,9 @@ import {
   AlertTriangle,
   Upload,
   Download,
-  CalendarRange
+  CalendarRange,
+  CheckCircle2,
+  Layers
 } from 'lucide-react';
 import {
   Paper,
@@ -199,7 +201,7 @@ function countInclusiveDays(startStr: string, endStr: string): number {
 export const SchoolCalendarManager: React.FC = () => {
   const toast = useToast();
   const todayStr = getColomboCivilDate();
-  const initialYear = Number(todayStr.slice(0, 4)) || 2026;
+  const initialYear = Number(todayStr.slice(0, 4));
   const initialMonth = Number(todayStr.slice(5, 7)) || 1;
 
   const [selectedYear, setSelectedYear] = useState<number>(initialYear);
@@ -230,6 +232,14 @@ export const SchoolCalendarManager: React.FC = () => {
   } | null>(null);
   const [confirmOutOfBounds, setConfirmOutOfBounds] = useState<boolean>(false);
   const [adjustTermsToFit, setAdjustTermsToFit] = useState<boolean>(true);
+  const [activatingYearId, setActivatingYearId] = useState<number | null>(null);
+  const [termsModalOpen, setTermsModalOpen] = useState<boolean>(false);
+  const [savingTerms, setSavingTerms] = useState<boolean>(false);
+  const [termsError, setTermsError] = useState<string | null>(null);
+  const [activeTermNumber, setActiveTermNumber] = useState<number>(1);
+  const [termDrafts, setTermDrafts] = useState<
+    Array<{ term_number: number; name: string; start_date: string; end_date: string }>
+  >([]);
 
   // List view filters
   const [listSearch, setListSearch] = useState<string>('');
@@ -407,12 +417,80 @@ export const SchoolCalendarManager: React.FC = () => {
         });
         setPeriodError(null);
       } else {
-        setPeriodError(err?.message || 'Failed to update academic period.');
+      setPeriodError(err?.message || 'Failed to update academic period.');
       }
     } finally {
       setSavingPeriod(false);
     }
   });
+
+  const handleActivateMatchedYear = async () => {
+    if (!matchedAcademicYear) return;
+    try {
+      setActivatingYearId(matchedAcademicYear.id);
+      const res = await api.activateAcademicPeriod(matchedAcademicYear.id);
+      if (res?.years) {
+        setAcademicYears(res.years);
+      }
+      window.dispatchEvent(new Event('skoolsys:academic-year-updated'));
+      toast.showSuccess(res?.message || `Academic Year ${matchedAcademicYear.name} activated.`);
+      await loadCalendar();
+    } catch (err: any) {
+      toast.showError(err?.message || 'Failed to activate academic year.');
+    } finally {
+      setActivatingYearId(null);
+    }
+  };
+
+  const openTermsModal = () => {
+    if (!matchedAcademicYear) return;
+    const existingByNum = new Map<number, { name: string; start_date: string | null; end_date: string | null; is_current: number }>();
+    (matchedAcademicYear.terms || []).forEach((t) => {
+      existingByNum.set(Number(t.term_number), t);
+    });
+    const drafts = [1, 2, 3].map((num) => {
+      const existing = existingByNum.get(num);
+      return {
+        term_number: num,
+        name: existing?.name || `Term ${num}`,
+        start_date: existing?.start_date || '',
+        end_date: existing?.end_date || ''
+      };
+    });
+    const currentTerm = (matchedAcademicYear.terms || []).find((t) => Number(t.is_current) === 1);
+    setTermDrafts(drafts);
+    setActiveTermNumber(currentTerm ? Number(currentTerm.term_number) : 1);
+    setTermsError(null);
+    setTermsModalOpen(true);
+  };
+
+  const handleSaveTerms = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!matchedAcademicYear) return;
+    try {
+      setSavingTerms(true);
+      setTermsError(null);
+      const payloadTerms = termDrafts.map((t) => ({
+        term_number: t.term_number,
+        name: t.name.trim() || `Term ${t.term_number}`,
+        start_date: t.start_date.trim() || null,
+        end_date: t.end_date.trim() || null,
+        is_current: t.term_number === activeTermNumber
+      }));
+      const res = await api.saveAcademicTerms(matchedAcademicYear.id, payloadTerms);
+      if (res?.years) {
+        setAcademicYears(res.years);
+      }
+      window.dispatchEvent(new Event('skoolsys:academic-year-updated'));
+      setTermsModalOpen(false);
+      toast.showSuccess(res?.message || `Terms for ${matchedAcademicYear.name} saved.`);
+      await loadCalendar();
+    } catch (err: any) {
+      setTermsError(err?.message || 'Failed to save academic terms.');
+    } finally {
+      setSavingTerms(false);
+    }
+  };
 
   const filteredList = useMemo(() => {
     return overrides.filter((item) => {
@@ -744,10 +822,25 @@ export const SchoolCalendarManager: React.FC = () => {
                 aria-label="Select calendar year"
                 value={String(selectedYear)}
                 onChange={(v) => v && setSelectedYear(Number(v))}
-                data={[2024, 2025, 2026, 2027, 2028, 2029].map((y) => ({
-                  value: String(y),
-                  label: `${y}`
-                }))}
+                data={Array.from(
+                  new Set([
+                    initialYear - 2,
+                    initialYear - 1,
+                    initialYear,
+                    initialYear + 1,
+                    initialYear + 2,
+                    initialYear + 3,
+                    selectedYear,
+                    ...academicYears
+                      .map((y) => parseInt(String(y.name), 10))
+                      .filter((n) => !Number.isNaN(n))
+                  ])
+                )
+                  .sort((a, b) => a - b)
+                  .map((y) => ({
+                    value: String(y),
+                    label: `${y}`
+                  }))}
                 w={96}
                 size="xs"
                 allowDeselect={false}
@@ -850,19 +943,19 @@ export const SchoolCalendarManager: React.FC = () => {
               </Text>
               {matchedAcademicYear ? (
                 <>
-                  <Badge size="xs" variant="light" color="blue">
+                  <Text span size="xs" fw={700} tt="uppercase" c="blue" style={{ letterSpacing: '0.04em' }}>
                     Year {matchedAcademicYear.name}
-                  </Badge>
+                  </Text>
                   {Number(matchedAcademicYear.is_current) === 1 && (
-                    <Badge size="xs" variant="light" color="teal">
+                    <Text span size="xs" fw={700} tt="uppercase" c="teal" style={{ letterSpacing: '0.04em' }}>
                       Current
-                    </Badge>
+                    </Text>
                   )}
                 </>
               ) : (
-                <Badge size="xs" variant="light" color="gray">
+                <Text span size="xs" fw={700} tt="uppercase" c="dimmed" style={{ letterSpacing: '0.04em' }}>
                   Not Configured ({selectedYear})
-                </Badge>
+                </Text>
               )}
             </div>
 
@@ -884,18 +977,45 @@ export const SchoolCalendarManager: React.FC = () => {
             )}
           </div>
 
-          <Button
-            type="button"
-            size="xs"
-            variant="light"
-            color="blue"
-            leftSection={<CalendarRange size={14} />}
-            onClick={openPeriodModal}
-            disabled={loading}
-            className="kcc-cal-period-btn"
-          >
-            {matchedAcademicYear ? 'Edit Period' : 'Set Period'}
-          </Button>
+          <Group gap="xs" wrap="wrap" className="kcc-cal-period-btn">
+            {matchedAcademicYear && Number(matchedAcademicYear.is_current) !== 1 && (
+              <Button
+                type="button"
+                size="xs"
+                variant="light"
+                color="teal"
+                leftSection={<CheckCircle2 size={14} />}
+                loading={activatingYearId === matchedAcademicYear.id}
+                onClick={() => void handleActivateMatchedYear()}
+                disabled={loading}
+              >
+                Set Active Year
+              </Button>
+            )}
+            {matchedAcademicYear && (
+              <Button
+                type="button"
+                size="xs"
+                variant="default"
+                leftSection={<Layers size={14} />}
+                onClick={openTermsModal}
+                disabled={loading}
+              >
+                Manage Terms
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="xs"
+              variant="light"
+              color="blue"
+              leftSection={<CalendarRange size={14} />}
+              onClick={openPeriodModal}
+              disabled={loading}
+            >
+              {matchedAcademicYear ? 'Edit Period' : 'Set Period'}
+            </Button>
+          </Group>
         </div>
 
         {/* Color Legend & Yearly Counts */}
@@ -1438,6 +1558,119 @@ export const SchoolCalendarManager: React.FC = () => {
         </form>
       </Modal>
 
+      {/* Manage Terms (1-3) Modal */}
+      <Modal
+        opened={termsModalOpen}
+        onClose={() => !savingTerms && setTermsModalOpen(false)}
+        title={
+          <Group gap="xs">
+            <Layers size={18} color="#2563eb" />
+            <Text fw={700} size="md">
+              Manage Terms — Year {matchedAcademicYear?.name || selectedYear}
+            </Text>
+          </Group>
+        }
+        size="lg"
+        radius="md"
+        centered
+      >
+        <form onSubmit={handleSaveTerms}>
+          <Stack gap="sm">
+            {matchedAcademicYear && (
+              <Text size="xs" c="dimmed">
+                Term boundary dates are optional, or must fall within {formatShortCivilDate(matchedAcademicYear.start_date)} → {formatShortCivilDate(matchedAcademicYear.end_date)}. Select which term is currently active.
+              </Text>
+            )}
+
+            {termDrafts.map((term, idx) => (
+              <Paper key={term.term_number} withBorder p="sm" radius="md">
+                <Stack gap="xs">
+                  <Group justify="space-between" align="center" wrap="wrap">
+                    <Text fw={700} size="xs" tt="uppercase" c="dimmed">
+                      Term {term.term_number}
+                    </Text>
+                    <Switch
+                      size="xs"
+                      label="Active Term"
+                      checked={activeTermNumber === term.term_number}
+                      onChange={() => setActiveTermNumber(term.term_number)}
+                    />
+                  </Group>
+                  <Group grow align="flex-end" wrap="wrap">
+                    <TextInput
+                      label="Term Name"
+                      size="xs"
+                      value={term.name}
+                      onChange={(e) => {
+                        const val = e.currentTarget.value;
+                        setTermDrafts((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, name: val } : item))
+                        );
+                      }}
+                    />
+                    <TextInput
+                      label="Start Date"
+                      type="date"
+                      size="xs"
+                      min={matchedAcademicYear?.start_date}
+                      max={matchedAcademicYear?.end_date}
+                      value={term.start_date}
+                      onChange={(e) => {
+                        const val = e.currentTarget.value;
+                        setTermDrafts((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, start_date: val } : item))
+                        );
+                      }}
+                    />
+                    <TextInput
+                      label="End Date"
+                      type="date"
+                      size="xs"
+                      min={term.start_date || matchedAcademicYear?.start_date}
+                      max={matchedAcademicYear?.end_date}
+                      value={term.end_date}
+                      onChange={(e) => {
+                        const val = e.currentTarget.value;
+                        setTermDrafts((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, end_date: val } : item))
+                        );
+                      }}
+                    />
+                  </Group>
+                </Stack>
+              </Paper>
+            ))}
+
+            {termsError && (
+              <Alert color="red" variant="light" icon={<AlertTriangle size={16} />} radius="md">
+                <Text size="xs" fw={600}>
+                  {termsError}
+                </Text>
+              </Alert>
+            )}
+
+            <Group justify="flex-end" gap="xs" mt="xs">
+              <Button
+                type="button"
+                variant="default"
+                onClick={() => setTermsModalOpen(false)}
+                disabled={savingTerms}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                color="blue"
+                leftSection={<Save size={14} />}
+                loading={savingTerms}
+              >
+                Save Terms
+              </Button>
+            </Group>
+          </Stack>
+        </form>
+      </Modal>
+
       {/* ================================================================ */}
       {/* ADD / EDIT CALENDAR OVERRIDE MODAL                               */}
       {/* ================================================================ */}
@@ -1679,7 +1912,7 @@ export const SchoolCalendarManager: React.FC = () => {
 
           <Textarea
             label="CSV Content (upload a file above or paste rows directly)"
-            placeholder={'start_date,end_date,day_type,title,description,is_school_day,timetable_day_override\n2026-05-01,,holiday,May Day Holiday,Public holiday,0,'}
+            placeholder={`start_date,end_date,day_type,title,description,is_school_day,timetable_day_override\n${selectedYear}-05-01,,holiday,May Day Holiday,Public holiday,0,`}
             minRows={4}
             maxRows={6}
             value={csvText}

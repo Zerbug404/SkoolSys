@@ -25,11 +25,11 @@ export const AuditLogs: React.FC = () => {
     };
   }, [filterAction]);
 
-  const getActionBadge = (action: string) => {
-    if (action.includes('LOGIN')) return 'badge-present';
-    if (action.includes('SUBMIT') || action.includes('CREATE')) return 'badge-excused';
-    if (action.includes('DELETE') || action.includes('RESTORE')) return 'badge-absent';
-    return 'badge-late';
+  const getActionColor = (action: string) => {
+    if (action.includes('LOGIN')) return 'var(--present)';
+    if (action.includes('SUBMIT') || action.includes('CREATE')) return 'var(--excused)';
+    if (action.includes('DELETE') || action.includes('RESTORE')) return 'var(--absent)';
+    return 'var(--late)';
   };
 
   return (
@@ -119,7 +119,14 @@ export const AuditLogs: React.FC = () => {
                       <strong>{log.username}</strong>
                     </td>
                     <td>
-                      <span className={`badge ${getActionBadge(log.action)}`}>
+                      <span
+                        style={{
+                          color: getActionColor(log.action),
+                          fontSize: '0.75rem',
+                          fontWeight: 700,
+                          letterSpacing: '0.03em'
+                        }}
+                      >
                         {log.action}
                       </span>
                     </td>

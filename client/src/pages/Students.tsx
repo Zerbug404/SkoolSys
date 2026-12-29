@@ -31,7 +31,6 @@ import {
   Button,
   SegmentedControl,
   Checkbox,
-  Alert,
   Switch,
   Radio,
   Tabs
@@ -358,10 +357,8 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
     searchQuery.trim() || selectedGrade || selectedClass || selectedStatus || filterUnassigned || filterMissingData
   );
 
-  const canCheckRegistry =
-    exportCapabilities.canExportFull ||
-    exportCapabilities.canExportBasicRoster ||
-    isAdmin;
+  const canCheckRegistry = isAdmin;
+  const canAddStudent = isAdmin || ((user?.role === 'teacher' || user?.role === 'section_head') && classes.length > 0);
 
   const canCommitImport = Boolean(
     importPreview &&
@@ -438,44 +435,44 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
             </button>
           )}
 
-          {(exportCapabilities.canExportFull || exportCapabilities.canExportBasicRoster) && (
+          {isAdmin && (exportCapabilities.canExportFull || exportCapabilities.canExportBasicRoster) && (
             <button
               type="button"
               onClick={handleExportButtonClick}
               className="btn btn-secondary btn-sm"
               title="Export filtered student records as CSV"
             >
-              <Download size={14} />
-              <span>{exportCapabilities.canExportFull ? 'Export CSV' : 'Export Roster CSV'}</span>
+              <Upload size={14} />
+              <span>Export CSV</span>
             </button>
           )}
 
           {isAdmin && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  setImportModalTab('upload');
-                  setShowImportModal(true);
-                  void loadImportBatches();
-                }}
-                className="btn btn-secondary btn-sm"
-                title="Bulk import or update students via CSV"
-              >
-                <Upload size={14} />
-                <span>Bulk CSV Import</span>
-              </button>
+            <button
+              type="button"
+              onClick={() => {
+                setImportModalTab('upload');
+                setShowImportModal(true);
+                void loadImportBatches();
+              }}
+              className="btn btn-secondary btn-sm"
+              title="Bulk import or update students via CSV"
+            >
+              <Download size={14} />
+              <span>Bulk CSV Import</span>
+            </button>
+          )}
 
-              <button
-                type="button"
-                onClick={() => setIsAddingStudent(true)}
-                className="btn btn-primary btn-sm"
-                title="Register a new student admission"
-              >
-                <Plus size={14} />
-                <span>Add New Student</span>
-              </button>
-            </>
+          {canAddStudent && (
+            <button
+              type="button"
+              onClick={() => setIsAddingStudent(true)}
+              className="btn btn-primary btn-sm"
+              title="Register a new student admission"
+            >
+              <Plus size={14} />
+              <span>Add New Student</span>
+            </button>
           )}
         </div>
       </div>
@@ -490,9 +487,9 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
                 Student Registry Integrity Check
               </Text>
               {integrityReport?.academicYear?.name && (
-                <Badge size="xs" variant="light" color="blue">
+                <Text span size="xs" fw={700} tt="uppercase" c="blue" style={{ letterSpacing: '0.04em' }}>
                   Year {integrityReport.academicYear.name}
-                </Badge>
+                </Text>
               )}
             </Group>
             <Group gap="xs">
@@ -514,14 +511,15 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
             <LoadingState message="Inspecting student records..." minHeight={60} />
           ) : integrityReport ? (
             <Stack gap="sm">
-              <Group gap="sm" wrap="wrap">
-                <Badge variant="light" color="slate" size="md">
+              <Group gap="lg" wrap="wrap" align="center">
+                <Text span size="xs" fw={700} tt="uppercase" c="dimmed" style={{ letterSpacing: '0.04em' }}>
                   Active Students: {integrityReport.summary?.activeStudents ?? 0}
-                </Badge>
+                </Text>
                 {integrityReport.scope === 'school' && (
                   <Button
                     size="xs"
-                    variant={filterUnassigned ? 'filled' : 'light'}
+                    variant={filterUnassigned ? 'outline' : 'subtle'}
+                    px={filterUnassigned ? 8 : 4}
                     color={integrityReport.summary?.unassignedCount > 0 ? 'orange' : 'green'}
                     onClick={() => {
                       setFilterUnassigned((prev) => !prev);
@@ -533,8 +531,9 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
                 )}
                 <Button
                   size="xs"
-                  variant={filterMissingData ? 'filled' : 'light'}
-                  color={integrityReport.summary?.missingDataCount > 0 ? 'yellow' : 'green'}
+                  variant={filterMissingData ? 'outline' : 'subtle'}
+                  px={filterMissingData ? 8 : 4}
+                  color={integrityReport.summary?.missingDataCount > 0 ? 'yellow.8' : 'green'}
                   onClick={() => {
                     setFilterMissingData((prev) => !prev);
                     setFilterUnassigned(false);
@@ -543,13 +542,16 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
                   Missing Fields / Roll No: {integrityReport.summary?.missingDataCount ?? 0}
                 </Button>
                 {integrityReport.scope === 'school' && (
-                  <Badge
-                    variant="light"
-                    color={integrityReport.summary?.duplicateIndexGroupsCount > 0 ? 'red' : 'green'}
-                    size="md"
+                  <Text
+                    span
+                    size="xs"
+                    fw={700}
+                    tt="uppercase"
+                    c={integrityReport.summary?.duplicateIndexGroupsCount > 0 ? 'red' : 'green'}
+                    style={{ letterSpacing: '0.04em' }}
                   >
                     Duplicate Index Nos: {integrityReport.summary?.duplicateIndexGroupsCount ?? 0}
-                  </Badge>
+                  </Text>
                 )}
               </Group>
             </Stack>
@@ -989,8 +991,8 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
         centered
       >
         <Stack gap="md">
-          <Text size="sm" c="dimmed">
-            Exports reflect your active search & filters ({students.length} matching student(s)). All CSV downloads are formula-sanitized and audit-logged.
+          <Text size="xs" c="dimmed">
+            {students.length} matching student(s)
           </Text>
 
           <Radio.Group
@@ -998,25 +1000,22 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
             onChange={(val) => setExportChoice(val as any)}
             label="Select Export Format"
           >
-            <Stack gap="xs" mt="xs">
+            <Stack gap="sm" mt="xs">
               {exportCapabilities.canExportFull && (
                 <>
                   <Radio
                     value="full_registry"
                     label="Full Student Registry (All Personal & Guardian Details)"
-                    description="Includes admission no, roll no, DOB, address, guardian contacts, and status."
                   />
                   <Radio
                     value="import_template"
                     label="Bulk Update / Re-Import Compatible CSV"
-                    description="Uses canonical import headers (`index_no`, `class_name`, `phone_1`, etc.) for bulk editing and re-upload."
                   />
                 </>
               )}
               <Radio
                 value="basic_roster"
                 label="Basic Class / Section Roster (Privacy-Safe)"
-                description="Excludes DOB, home address, and guardian contact details. Contains Roll No, Index No, Name, Gender, Class, and Status."
               />
             </Stack>
           </Radio.Group>
@@ -1067,12 +1066,13 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
 
           <Tabs.Panel value="upload">
             <Stack gap="md">
-              <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+              <Group justify="space-between" align="flex-end" wrap="wrap" gap="sm">
                 <Box>
-                  <Text size="xs" fw={700} c="dimmed" tt="uppercase" mb={4}>
+                  <Text size="xs" fw={700} c="dimmed" tt="uppercase" mb={6}>
                     Import Mode
                   </Text>
                   <SegmentedControl
+                    size="sm"
                     value={importMode}
                     onChange={(val) => {
                       const nextMode = val === 'update' ? 'update' : 'create';
@@ -1087,21 +1087,19 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
                   />
                 </Box>
 
-                <Group gap="xs">
+                <Group gap="xs" wrap="wrap">
                   <Button
-                    variant="light"
-                    color="slate"
-                    size="xs"
-                    leftSection={<FileDown size={14} />}
+                    variant="default"
+                    size="sm"
+                    leftSection={<FileDown size={15} />}
                     onClick={() => void handleDownloadTemplate()}
                     disabled={importing}
                   >
                     Download {importMode === 'update' ? 'Update' : 'Create'} Template
                   </Button>
                   <Button
-                    variant="light"
-                    color="slate"
-                    size="xs"
+                    variant="default"
+                    size="sm"
                     onClick={() => {
                       setCsvText(importMode === 'update' ? sampleUpdateTemplate : sampleCreateTemplate);
                       setSelectedFileName(null);
@@ -1114,21 +1112,9 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
                 </Group>
               </Group>
 
-              <Alert
-                color="blue"
-                variant="light"
-                title={importMode === 'create' ? 'Create New Students Mode' : 'Update Existing Students Mode'}
-              >
-                <Text size="xs">
-                  {importMode === 'create'
-                    ? 'Rejects any existing 5-digit Index Number (and Name + Index No duplicates). Leading zeros (e.g. 00125) are preserved. Duplicate dates of birth are allowed.'
-                    : 'Matches existing students by Index Number and rejects unknown numbers. Leave optional columns blank to preserve existing values. Permanent identifiers cannot be modified.'}
-                </Text>
-              </Alert>
-
               {/* File Upload + Paste Area */}
               <Group justify="space-between" align="center" wrap="wrap" gap="sm">
-                <Group gap="xs">
+                <Group gap="xs" align="center">
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -1138,25 +1124,25 @@ export const Students: React.FC<StudentsProps> = ({ user, onNavigate, registerNa
                     data-testid="csv-file-input"
                   />
                   <Button
-                    variant="outline"
-                    size="xs"
-                    leftSection={<Upload size={14} />}
+                    variant="default"
+                    size="sm"
+                    leftSection={<Upload size={15} />}
                     onClick={() => fileInputRef.current?.click()}
                     disabled={importing}
                   >
                     Choose .CSV File
                   </Button>
                   {selectedFileName && (
-                    <Badge variant="light" color="blue" size="sm">
+                    <Text span size="xs" fw={600} c="blue">
                       {selectedFileName}
-                    </Badge>
+                    </Text>
                   )}
                 </Group>
 
                 <Button
                   variant="light"
                   color="refinedBlue"
-                  size="xs"
+                  size="sm"
                   onClick={() => void handleCsvPreview()}
                   loading={importing}
                   disabled={importing || !csvText.trim()}

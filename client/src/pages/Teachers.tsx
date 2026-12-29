@@ -41,7 +41,6 @@ import {
   SegmentedControl,
   Radio,
   Checkbox,
-  Alert,
   Switch,
   ScrollArea
 } from '@mantine/core';
@@ -819,7 +818,16 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
                 {viewedStaff.linked_accounts.map((acc: any) => (
                   <Group key={acc.link_id} justify="space-between">
                     <Group gap="xs">
-                      <Badge size="xs" variant="outline">{acc.provider === 'google' ? 'Google' : 'Legacy'}</Badge>
+                      <Text
+                        span
+                        size="xs"
+                        fw={700}
+                        tt="uppercase"
+                        c={acc.provider === 'google' ? 'blue' : 'dimmed'}
+                        style={{ letterSpacing: '0.04em' }}
+                      >
+                        {acc.provider === 'google' ? 'Google' : 'Legacy'}
+                      </Text>
                       <Text size="sm">{acc.email_snapshot || acc.display_name || `Account #${acc.account_id}`}</Text>
                     </Group>
                     <Text size="xs" c="dimmed">
@@ -971,7 +979,7 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
           </p>
         </div>
 
-        {(isAdmin || exportCapabilities.canExportFull || exportCapabilities.canExportBasicRoster) && (
+        {isAdmin && (
           <div className="teachers-header-actions">
             {(exportCapabilities.canExportFull || exportCapabilities.canExportBasicRoster) && (
               <button
@@ -982,38 +990,34 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
                   setShowExportModal(true);
                 }}
               >
-                <Download size={16} />
-                {exportCapabilities.canExportFull ? 'Export Staff CSV' : 'Export Section Roster'}
+                <Upload size={16} />
+                Export Staff CSV
               </button>
             )}
-            {isAdmin && (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => {
-                    setImportModalTab('upload');
-                    setShowImportModal(true);
-                    void loadImportBatches();
-                  }}
-                >
-                  <Upload size={16} />
-                  Import Staff CSV
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => {
-                    setAddClassIds([]);
-                    setAddSectionIds([]);
-                    setShowAddModal(true);
-                  }}
-                >
-                  <UserPlus size={16} />
-                  Add Verified Staff
-                </button>
-              </>
-            )}
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setImportModalTab('upload');
+                setShowImportModal(true);
+                void loadImportBatches();
+              }}
+            >
+              <Download size={16} />
+              Import Staff CSV
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => {
+                setAddClassIds([]);
+                setAddSectionIds([]);
+                setShowAddModal(true);
+              }}
+            >
+              <UserPlus size={16} />
+              Add Verified Staff
+            </button>
           </div>
         )}
       </header>
@@ -1771,8 +1775,8 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
         centered
       >
         <Stack gap="md">
-          <Text size="sm" c="dimmed">
-            Exports reflect your active filters ({filteredStaff.length} visible staff). All exports are formula-sanitized and audit-logged.
+          <Text size="xs" c="dimmed">
+            {filteredStaff.length} matching staff member(s)
           </Text>
 
           <Radio.Group
@@ -1780,25 +1784,22 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
             onChange={(val) => setExportChoice(val as any)}
             label="Select Export Format"
           >
-            <Stack gap="xs" mt="xs">
+            <Stack gap="sm" mt="xs">
               {exportCapabilities.canExportFull && (
                 <>
                   <Radio
                     value="full_registry"
                     label="Full Staff Directory (Complete Metadata)"
-                    description="Includes staff ID, role, contacts, designation, qualifications, DOB, address, emergency contact, and assignments."
                   />
                   <Radio
                     value="import_template"
                     label="Bulk Update / Re-Import Compatible CSV"
-                    description="Uses canonical import headers (`staff_id`, `full_name`, `email`, `status`, etc.) for bulk editing and re-upload."
                   />
                 </>
               )}
               <Radio
                 value="basic_roster"
                 label="Basic Section / School Staff Roster (Privacy-Safe)"
-                description="Excludes personal DOB, residential address, and emergency contacts. Includes Staff ID, Name, Role, Designation, Contact, and Assignments."
               />
             </Stack>
           </Radio.Group>
@@ -1849,12 +1850,13 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
 
           <Tabs.Panel value="upload">
             <Stack gap="md">
-              <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+              <Group justify="space-between" align="flex-end" wrap="wrap" gap="sm">
                 <div>
-                  <Text size="xs" fw={700} c="dimmed" tt="uppercase" mb={4}>
+                  <Text size="xs" fw={700} c="dimmed" tt="uppercase" mb={6}>
                     Import Mode
                   </Text>
                   <SegmentedControl
+                    size="sm"
                     value={importMode}
                     onChange={(val) => {
                       const nextMode = val === 'update' ? 'update' : 'create';
@@ -1869,21 +1871,19 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
                   />
                 </div>
 
-                <Group gap="xs">
+                <Group gap="xs" wrap="wrap">
                   <Button
-                    variant="light"
-                    color="slate"
-                    size="xs"
-                    leftSection={<FileDown size={14} />}
+                    variant="default"
+                    size="sm"
+                    leftSection={<FileDown size={15} />}
                     onClick={() => void handleDownloadStaffTemplate()}
                     disabled={importing}
                   >
                     Download {importMode === 'update' ? 'Update' : 'Create'} Template
                   </Button>
                   <Button
-                    variant="light"
-                    color="slate"
-                    size="xs"
+                    variant="default"
+                    size="sm"
                     onClick={() => {
                       setCsvFileContent(importMode === 'update' ? sampleUpdateStaffCsv : sampleCreateStaffCsv);
                       setFileName('');
@@ -1896,20 +1896,8 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
                 </Group>
               </Group>
 
-              <Alert
-                color="blue"
-                variant="light"
-                title={importMode === 'create' ? 'Create New Staff (Credential-Free)' : 'Update Existing Staff'}
-              >
-                <Text size="xs">
-                  {importMode === 'create'
-                    ? 'Imported staff join the school roster without login accounts until linked in User Management. Duplicate Staff IDs or Emails are rejected.'
-                    : 'Matches existing staff by Staff ID and rejects unknown IDs. Leave optional columns blank to preserve existing values. Staff IDs cannot be changed.'}
-                </Text>
-              </Alert>
-
               <Group justify="space-between" align="center" wrap="wrap" gap="sm">
-                <Group gap="xs">
+                <Group gap="xs" align="center">
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -1920,25 +1908,25 @@ export const Teachers: React.FC<StaffProps> = ({ user, onNavigate }) => {
                     data-testid="staff-csv-file-input"
                   />
                   <Button
-                    variant="outline"
-                    size="xs"
-                    leftSection={<Upload size={14} />}
+                    variant="default"
+                    size="sm"
+                    leftSection={<Upload size={15} />}
                     onClick={() => fileInputRef.current?.click()}
                     disabled={importing}
                   >
                     Choose .CSV File
                   </Button>
                   {fileName && (
-                    <Badge variant="light" color="blue" size="sm">
+                    <Text span size="xs" fw={600} c="blue">
                       {fileName}
-                    </Badge>
+                    </Text>
                   )}
                 </Group>
 
                 <Button
                   variant="light"
                   color="refinedBlue"
-                  size="xs"
+                  size="sm"
                   onClick={() => void handlePreviewStaffImport()}
                   loading={importing}
                   disabled={importing || !csvFileContent.trim()}

@@ -46,6 +46,11 @@ import {
   resolveBackupScheduleForDate,
   updateBackupPolicy
 } from '../services/backupManagerService.js';
+import {
+  AcademicRolloverError,
+  getRolloverPreview,
+  executeRollover
+} from '../services/academicRolloverService.js';
 
 export { sanitizeFormulaInjection };
 
@@ -2462,6 +2467,46 @@ router.delete('/backups/:id', (req, res) => {
       return;
     }
     res.status(500).json({ error: err.message || 'Failed to delete backup file.' });
+  }
+});
+
+// ============================================================================
+// Academic Year Rollover Endpoints
+// ============================================================================
+
+router.get('/rollover/preview', (req, res) => {
+  try {
+    const sourceYearId = Number(req.query.source_year_id);
+    const targetYearId = Number(req.query.target_year_id);
+    const preview = getRolloverPreview({ sourceYearId, targetYearId });
+    res.json(preview);
+  } catch (err: any) {
+    if (err instanceof AcademicRolloverError) {
+      res.status(err.status).json({ error: err.message, code: err.code, details: err.details });
+      return;
+    }
+    res.status(500).json({ error: err.message || 'Failed to compute academic rollover preview.' });
+  }
+});
+
+router.post('/rollover/execute', (req, res) => {
+  try {
+    const result = executeRollover(
+      req.body || {},
+      { id: req.user!.id, username: req.user!.username },
+      req.ip || '127.0.0.1'
+    );
+    res.json({
+      success: true,
+      ...result,
+      message: `Academic Year rollover from ${result.sourceYear.name} to ${result.targetYear.name} completed successfully.`
+    });
+  } catch (err: any) {
+    if (err instanceof AcademicRolloverError) {
+      res.status(err.status).json({ error: err.message, code: err.code, details: err.details });
+      return;
+    }
+    res.status(400).json({ error: err.message || 'Failed to execute academic rollover.' });
   }
 });
 

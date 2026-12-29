@@ -173,71 +173,42 @@ describe('Staff Bulk CSV Import (Create/Update), RBAC Export & Batch History', (
     teardownIsolatedTestDb(fixture.dbPath);
   });
 
-  it('1. Rejects unauthenticated and standard Teacher access to staff export endpoints', async () => {
+  it('1. Rejects unauthenticated, Teacher, Section Head, and Principal access to staff export endpoints', async () => {
     assert.equal((await apiReq('/api/admin/staff/export')).status, 401);
     assert.equal((await apiReq('/api/academic/staff/export')).status, 401);
 
-    const capTeacher = await apiReq('/api/academic/staff/export-capabilities', classTeacherToken);
-    assert.equal(capTeacher.status, 200);
-    const capBody = await capTeacher.json();
-    assert.equal(capBody.canExportFull, false);
-    assert.equal(capBody.canExportBasicRoster, false);
+    for (const token of [classTeacherToken, subjectTeacherToken, sectionHeadToken, principalToken]) {
+      const capRes = await apiReq('/api/academic/staff/export-capabilities', token);
+      assert.equal(capRes.status, 200);
+      const capBody = await capRes.json();
+      assert.equal(capBody.canExportFull, false);
+      assert.equal(capBody.canExportBasicRoster, false);
 
-    assert.equal((await apiReq('/api/admin/staff/export', classTeacherToken)).status, 403);
-    assert.equal((await apiReq('/api/academic/staff/export', classTeacherToken)).status, 403);
-    assert.equal((await apiReq('/api/academic/staff/export', subjectTeacherToken)).status, 403);
+      assert.equal((await apiReq('/api/admin/staff/export', token)).status, 403);
+      assert.equal((await apiReq('/api/academic/staff/export', token)).status, 403);
+      assert.equal((await apiReq('/api/academic/staff/export?scope=basic_roster', token)).status, 403);
+    }
   });
 
-  it('2. Section Head exports only assigned section staff via basic_roster with PII redacted and UTF-8 BOM', async () => {
-    const capRes = await apiReq('/api/academic/staff/export-capabilities', sectionHeadToken);
-    assert.equal(capRes.status, 200);
-    const cap = await capRes.json();
-    assert.equal(cap.canExportFull, false);
-    assert.equal(cap.canExportBasicRoster, true);
+  it('2. Admin and Super Admin export full directory, basic roster (with PII redacted), & import-compatible CSV without super_admin leaks', async () => {
+    const basicRes = await apiReq('/api/admin/staff/export?scope=basic_roster', adminToken);
+    assert.equal(basicRes.status, 200);
+    const basicBuf = Buffer.from(await basicRes.arrayBuffer());
+    assert.deepEqual([...basicBuf.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'Export CSV must begin with UTF-8 BOM');
+    const basicCsv = basicBuf.toString('utf8');
+    assert.ok(basicCsv.includes("'=CMD() Class Teacher"));
+    assert.ok(!basicCsv.includes('Date of Birth'));
+    assert.ok(!basicCsv.includes('Emergency Contact Phone'));
+    assert.ok(!basicCsv.includes('Private Address Only'));
+    assert.ok(!basicCsv.includes('44 Secret Lane'));
 
-    assert.equal((await apiReq('/api/admin/staff/export', sectionHeadToken)).status, 403);
-    assert.equal((await apiReq('/api/academic/staff/export?scope=full', sectionHeadToken)).status, 403);
-    assert.equal((await apiReq(`/api/academic/staff/export?sectionId=${seniorSectionId}`, sectionHeadToken)).status, 403);
-
-    const res = await apiReq('/api/academic/staff/export?scope=basic_roster', sectionHeadToken);
-    assert.equal(res.status, 200);
-    const rawBuf = Buffer.from(await res.arrayBuffer());
-    assert.deepEqual([...rawBuf.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'Export CSV must begin with UTF-8 BOM');
-
-    const csvText = rawBuf.toString('utf8');
-    assert.ok(csvText.includes('STF-SB-SH1'));
-    assert.ok(csvText.includes(classTeacherFullName));
-    assert.ok(!csvText.includes('STF-SB-SEN'));
-    assert.ok(!csvText.includes(targetAdminStaffCode));
-
-    assert.ok(!csvText.includes('Date of Birth'));
-    assert.ok(!csvText.includes('Emergency Contact Phone'));
-    assert.ok(!csvText.includes('Private Address Only'));
-    assert.ok(!csvText.includes('44 Secret Lane'));
-    assert.ok(!csvText.includes('Hidden ICE Name'));
-    assert.ok(!csvText.includes('1991-07-08'));
-
-    assert.ok(csvText.includes("'=CMD() Class Teacher"));
-
-    const auditRow = sqlite
-      .prepare("SELECT action, details FROM audit_logs WHERE action = 'STAFF_CSV_EXPORT' ORDER BY id DESC LIMIT 1")
-      .get() as { action: string; details: string } | undefined;
-    assert.ok(auditRow);
-    const details = JSON.parse(auditRow.details);
-    assert.equal(details.exportScope, 'basic_roster');
-  });
-
-  it('3. Admin, Super Admin & Principal can export full directory & import-compatible CSV without super_admin leaks', async () => {
-    const prinCap = await (await apiReq('/api/academic/staff/export-capabilities', principalToken)).json();
-    assert.equal(prinCap.canExportFull, true);
-
-    const prinExport = await apiReq('/api/academic/staff/export?scope=full', principalToken);
-    assert.equal(prinExport.status, 200);
-    const prinText = await prinExport.text();
-    assert.ok(prinText.includes('Date of Birth'));
-    assert.ok(prinText.includes('Emergency Contact Phone'));
-    assert.ok(prinText.includes('1991-07-08'));
-    assert.ok(prinText.includes('STF-SB-SEN'));
+    const adminFullRes = await apiReq('/api/admin/staff/export?scope=full', adminToken);
+    assert.equal(adminFullRes.status, 200);
+    const adminFullText = await adminFullRes.text();
+    assert.ok(adminFullText.includes('Date of Birth'));
+    assert.ok(adminFullText.includes('Emergency Contact Phone'));
+    assert.ok(adminFullText.includes('1991-07-08'));
+    assert.ok(adminFullText.includes('STF-SB-SEN'));
 
     const impExport = await apiReq(
       `/api/admin/staff/export?format=import_template&search=${encodeURIComponent(classTeacherFullName)}`,
@@ -256,6 +227,11 @@ describe('Staff Bulk CSV Import (Create/Update), RBAC Export & Batch History', (
     const saText = await saExport.text();
     assert.ok(!saText.includes('password_hash'));
     assert.ok(!saText.includes(fixture.superAdminUser.username));
+
+    const auditRow = sqlite
+      .prepare("SELECT action, details FROM audit_logs WHERE action = 'STAFF_CSV_EXPORT' ORDER BY id DESC LIMIT 1")
+      .get() as { action: string; details: string } | undefined;
+    assert.ok(auditRow);
   });
 
   it('4. Serves both Create and Update templates with UTF-8 BOM', async () => {

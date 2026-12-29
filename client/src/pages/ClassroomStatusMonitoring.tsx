@@ -860,7 +860,7 @@ export const ClassroomStatusMonitoring: React.FC<Props> = ({ user, onNavigate })
         opened={exportModalOpen}
         onClose={() => setExportModalOpen(false)}
         title="Export Classroom Status (CSV)"
-        size="md"
+        size={520}
         radius="md"
       >
         <Stack gap="md">
@@ -870,8 +870,19 @@ export const ClassroomStatusMonitoring: React.FC<Props> = ({ user, onNavigate })
             </Text>
             <SegmentedControl
               fullWidth
+              size="xs"
               value={exportScope}
               onChange={(val) => setExportScope(val as 'single' | 'range')}
+              styles={{
+                root: { maxWidth: '100%' },
+                label: {
+                  whiteSpace: 'normal',
+                  textAlign: 'center',
+                  lineHeight: 1.3,
+                  paddingTop: 6,
+                  paddingBottom: 6
+                }
+              }}
               data={[
                 { label: `Selected Day (${selectedDate})`, value: 'single' },
                 { label: 'Bulk Date Range (Max 31 Days)', value: 'range' }
@@ -903,10 +914,10 @@ export const ClassroomStatusMonitoring: React.FC<Props> = ({ user, onNavigate })
                   />
                 </label>
               </Group>
-              <Group gap="xs">
+              <Group gap="xs" wrap="wrap">
                 <Button
                   size="xs"
-                  variant="light"
+                  variant="default"
                   onClick={() => {
                     setExportEndDate(todayCivilDate);
                     setExportStartDate(shiftCivilDate(todayCivilDate, -6));
@@ -916,7 +927,7 @@ export const ClassroomStatusMonitoring: React.FC<Props> = ({ user, onNavigate })
                 </Button>
                 <Button
                   size="xs"
-                  variant="light"
+                  variant="default"
                   onClick={() => {
                     setExportEndDate(todayCivilDate);
                     setExportStartDate(shiftCivilDate(todayCivilDate, -13));
@@ -926,7 +937,7 @@ export const ClassroomStatusMonitoring: React.FC<Props> = ({ user, onNavigate })
                 </Button>
                 <Button
                   size="xs"
-                  variant="light"
+                  variant="default"
                   onClick={() => {
                     setExportEndDate(todayCivilDate);
                     setExportStartDate(shiftCivilDate(todayCivilDate, -29));

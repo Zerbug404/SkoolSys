@@ -765,6 +765,79 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, user }) => {
             </section>
           )}
 
+          {/* Compact Year-End Readiness Reminder (Admin / Super Admin Only — shown when active year is <= 14 days from ending or past end_date) */}
+          {isUserAdmin(user) &&
+            (() => {
+              const cur = dashboardSummary?.currentAcademicYear;
+              if (!cur?.end_date) return null;
+              const todayStr = getColomboCivilDate();
+              const [ey, em, ed] = String(cur.end_date).split('-').map(Number);
+              const [ty, tm, td] = todayStr.split('-').map(Number);
+              const daysLeft = Math.round(
+                (Date.UTC(ey, em - 1, ed) - Date.UTC(ty, tm - 1, td)) / 86_400_000
+              );
+              if (daysLeft > 14) return null;
+              const expired = daysLeft < 0;
+              return (
+                <section
+                  className={`kcc-alert ${expired ? 'kcc-alert--danger' : 'kcc-alert--warning'}`}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '0.75rem',
+                    padding: '0.75rem 1.1rem',
+                    marginBottom: '1rem',
+                    borderRadius: 'var(--radius-lg, 12px)',
+                    background: 'var(--bg-card, #ffffff)',
+                    border: '1px solid var(--primary-border, #bfdbfe)',
+                    boxShadow: 'var(--shadow-xs)'
+                  }}
+                  aria-label="Academic year readiness reminder"
+                  data-testid="admin-year-readiness-notification"
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.7rem' }}>
+                    <div
+                      style={{
+                        width: 34,
+                        height: 34,
+                        borderRadius: 8,
+                        background: 'var(--primary-light, #eff6ff)',
+                        color: 'var(--primary, #2563eb)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0
+                      }}
+                    >
+                      <Calendar size={16} />
+                    </div>
+                    <div>
+                      <strong style={{ fontSize: '0.9rem', color: 'var(--text-main)', display: 'block' }}>
+                        {expired
+                          ? `Academic Year ${cur.name} Ended (${cur.end_date}) — Transition Required`
+                          : `Academic Year ${cur.name} Ending in ${daysLeft} Day(s)`}
+                      </strong>
+                      <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                        Prepare the next academic year calendar and run Student & Class Rollover when ready.
+                      </span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => onNavigate('admin-rollover')}
+                    data-testid="year-rollover-redirect-btn"
+                  >
+                    <span>Open Academic Rollover</span>
+                    <ArrowRight size={13} />
+                  </button>
+                </section>
+              );
+            })()}
+
           {/* ====================================================================
               SECTION B: PRIMARY KPI ROW (4 DISCIPLINED CARDS)
               ==================================================================== */}

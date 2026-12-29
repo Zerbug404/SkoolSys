@@ -18,7 +18,6 @@ import {
 } from 'lucide-react';
 import {
   Paper,
-  Badge,
   Button,
   Group,
   Text,
@@ -351,50 +350,40 @@ export const MobileClassroomStatus: React.FC<Props> = ({ user, onNavigate }) => 
     if (isTeachingPeriodActive) return null;
     if ((context?.state === 'holiday' || context?.state === 'exam_day') && context?.calendarOverride) return null;
 
-    let icon = <Clock size={18} />;
+    let icon = <Clock size={16} />;
     let color = 'gray';
     let title = 'Walkthrough Status Closed';
-    let desc = 'Walkthrough status can only be taken during active teaching periods.';
 
     if (!context?.configured) {
-      icon = <AlertTriangle size={18} />;
+      icon = <AlertTriangle size={16} />;
       color = 'yellow';
       title = 'Timetable Not Configured';
-      desc = 'Official bell schedule has not been configured yet. Walkthrough status can only be recorded during teaching periods.';
     } else if (context?.state === 'holiday') {
-      icon = <CalendarDays size={18} />;
+      icon = <CalendarDays size={16} />;
       color = 'red';
       title = context?.calendarOverride?.title ? `Holiday: ${context.calendarOverride.title}` : 'School Holiday';
-      desc = context?.message || 'School is marked closed today in the Yearly School Calendar. Walkthrough recording is closed.';
     } else if (context?.isBreak) {
-      icon = <Coffee size={18} />;
+      icon = <Coffee size={16} />;
       color = 'yellow';
       title = `Break in Progress: ${context.periodName || 'Interval'}`;
-      desc = `${context.message || 'School break interval in progress'}. Walkthrough status can only be recorded during teaching periods.`;
     } else if (context?.state === 'before_school') {
-      icon = <Clock size={18} />;
+      icon = <Clock size={16} />;
       color = 'blue';
       title = 'Before School Hours';
-      desc = `${context.message || 'School has not commenced yet'}. Walkthrough status can only be recorded during active teaching periods.`;
     } else if (context?.state === 'after_school') {
-      icon = <Moon size={18} />;
+      icon = <Moon size={16} />;
       color = 'gray';
       title = 'School Day Concluded';
-      desc = 'Scheduled teaching periods have concluded for today. Walkthrough status can only be recorded during active teaching periods.';
     } else if (context?.state === 'weekend') {
-      icon = <Clock size={18} />;
+      icon = <Clock size={16} />;
       color = 'gray';
       title = 'Weekend (School Closed)';
-      desc = 'Live walkthrough reporting operates during active school teaching periods (Monday–Friday).';
     }
 
     return (
-      <Alert icon={icon} color={color} radius="md">
-        <Text size="xs" fw={700} mb={2}>
+      <Alert icon={icon} color={color} radius="md" py={8} px="sm">
+        <Text size="xs" fw={700}>
           {title}
-        </Text>
-        <Text size="xs" fw={500}>
-          {desc}
         </Text>
       </Alert>
     );
@@ -429,7 +418,7 @@ export const MobileClassroomStatus: React.FC<Props> = ({ user, onNavigate }) => 
                     Walkthrough Status
                   </Title>
                   <Text size="xs" c="dimmed">
-                    {totalSchoolCompleted} / {totalSchoolClasses} Classrooms Checked
+                    {totalSchoolCompleted} / {totalSchoolClasses} Checked
                   </Text>
                 </div>
               </Group>
@@ -456,9 +445,6 @@ export const MobileClassroomStatus: React.FC<Props> = ({ user, onNavigate }) => 
               <div className="mcs-sections-header-title">
                 <Text size="xs" fw={700} c="dimmed" style={{ textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                   Assigned Sections ({sections.length})
-                </Text>
-                <Text size="xs" c="dimmed">
-                  Tap a section to view classrooms
                 </Text>
               </div>
 
@@ -494,23 +480,17 @@ export const MobileClassroomStatus: React.FC<Props> = ({ user, onNavigate }) => 
                       aria-label={`Section ${sec.name}, ${secChecked} of ${secTotal} classrooms checked. Tap to open.`}
                     >
                       <div className="mcs-section-card-header">
-                        <div>
-                          <div className="mcs-section-card-title">{sec.name}</div>
-                          <div className="mcs-section-card-meta">
-                            {sec.gradeRange ? `Grades ${sec.gradeRange}` : ''}
-                            {sec.gradeRange && (sec.description || secTotal > 0) ? ' • ' : ''}
-                            {sec.description || `${secTotal} Classroom${secTotal !== 1 ? 's' : ''}`}
-                          </div>
-                        </div>
+                        <div className="mcs-section-card-title">{sec.name}</div>
                         <div className="mcs-section-card-action">
-                          <Badge
-                            color={isSectionComplete ? 'green' : hasAnyChecked ? 'blue' : 'gray'}
-                            variant={isSectionComplete ? 'filled' : 'light'}
-                            size="sm"
-                            style={{ textTransform: 'none' }}
+                          <Text
+                            span
+                            size="xs"
+                            fw={700}
+                            c={isSectionComplete ? 'green' : hasAnyChecked ? 'blue' : 'dimmed'}
+                            style={{ whiteSpace: 'nowrap' }}
                           >
-                            {isSectionComplete ? 'Complete' : `${secChecked}/${secTotal} Checked`}
-                          </Badge>
+                            {isSectionComplete ? 'Complete' : `${secChecked}/${secTotal}`}
+                          </Text>
                           <ChevronRight size={18} className="mcs-section-chevron" />
                         </div>
                       </div>
@@ -567,7 +547,7 @@ export const MobileClassroomStatus: React.FC<Props> = ({ user, onNavigate }) => 
                     {activeSection?.name || 'Classroom Walkthrough'}
                   </Title>
                   <Text size="xs" c="dimmed">
-                    {completedCount} / {totalCount} Classrooms Checked
+                    {completedCount} / {totalCount} Checked
                   </Text>
                 </div>
               </Group>

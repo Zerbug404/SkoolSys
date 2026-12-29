@@ -20,7 +20,8 @@ import {
   HardDrive,
   FolderSync,
   RefreshCw,
-  CheckCircle2
+  CheckCircle2,
+  CalendarRange
 } from 'lucide-react';
 import {
   Modal,
@@ -30,7 +31,7 @@ import {
   Stack,
   Group,
   Text,
-  Badge,
+  Select,
   Switch,
   Progress,
   Paper,
@@ -42,16 +43,17 @@ import { ConfirmModal } from '../ui/mantine';
 import { api } from '../api/client';
 import { getRoleDisplayLabel } from '../utils/authUtils';
 import { ClassManagement } from './ClassManagement';
+import { AcademicRolloverWizard } from '../components/AcademicRolloverWizard';
 
 interface AdminSettingsProps {
-  initialTab?: 'sections' | 'classes' | 'backup';
+  initialTab?: 'sections' | 'classes' | 'backup' | 'rollover';
   user?: any;
   onNavigate?: (tab: string) => void;
 }
 
 export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'sections', onNavigate }) => {
   const toast = useToast();
-  const [activeTab, setActiveTab] = useState<'sections' | 'classes' | 'backup'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'sections' | 'classes' | 'backup' | 'rollover'>(initialTab);
 
   // Sections State (Phase 1)
   const [sections, setSections] = useState<any[]>([]);
@@ -591,6 +593,12 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'sect
           >
             <Database size={14} /> Backup & Restore
           </button>
+          <button
+            onClick={() => setActiveTab('rollover')}
+            className={`btn btn-sm ${activeTab === 'rollover' ? 'btn-primary' : 'btn-secondary'}`}
+          >
+            <CalendarRange size={14} /> Academic Rollover
+          </button>
         </div>
       </div>
 
@@ -732,12 +740,10 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'sect
                             <h4 style={{ fontSize: '1.05rem', fontWeight: 700, margin: 0 }}>{sec.name}</h4>
                             {sec.grade_range && (
                               <span
-                                className="badge"
                                 style={{
-                                  background: 'var(--kcc-primary-soft, #e9f5ed)',
                                   color: 'var(--kcc-primary, #075E3B)',
                                   fontWeight: 600,
-                                  fontSize: '0.75rem'
+                                  fontSize: '0.8rem'
                                 }}
                               >
                                 Grades {sec.grade_range}
@@ -745,11 +751,10 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'sect
                             )}
                             {sec.academic_year_name && (
                               <span
-                                className="badge"
                                 style={{
-                                  background: 'var(--bg-subtle, #f1f5f9)',
                                   color: 'var(--text-muted)',
-                                  fontSize: '0.75rem'
+                                  fontWeight: 600,
+                                  fontSize: '0.8rem'
                                 }}
                               >
                                 {sec.academic_year_name}
@@ -873,7 +878,7 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'sect
                               No sectional heads assigned.{isEditing ? ' Click "Add Head" to assign a supervisor.' : ''}
                             </span>
                           ) : (
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
                               {sec.section_heads.map((head: any) => (
                                 <span
                                   key={head.id}
@@ -881,15 +886,13 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'sect
                                     display: 'inline-flex',
                                     alignItems: 'center',
                                     gap: '0.4rem',
-                                    padding: '0.25rem 0.6rem',
-                                    borderRadius: '20px',
-                                    background: 'var(--bg-surface)',
-                                    border: '1px solid var(--border-color)',
-                                    fontSize: '0.8rem',
-                                    fontWeight: 500
+                                    padding: '0.1rem 0',
+                                    fontSize: '0.825rem',
+                                    fontWeight: 500,
+                                    color: 'var(--text-main)'
                                   }}
                                 >
-                                  <UserCheck size={12} style={{ color: 'var(--primary, #2563eb)' }} />
+                                  <UserCheck size={13} style={{ color: 'var(--primary, #2563eb)' }} />
                                   <span>{head.full_name}</span>
                                   {isEditing && (
                                     <button
@@ -970,41 +973,36 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'sect
                               <table className="data-table" style={{ fontSize: '0.825rem' }}>
                                 <thead>
                                   <tr>
-                                    <th style={{ width: '120px' }}>Class</th>
-                                    <th style={{ width: '80px' }}>Grade</th>
-                                    <th style={{ width: '90px' }}>Pupils</th>
+                                    <th style={{ minWidth: '160px', whiteSpace: 'nowrap' }}>Class</th>
+                                    <th style={{ minWidth: '100px', whiteSpace: 'nowrap' }}>Grade</th>
+                                    <th style={{ width: '90px', whiteSpace: 'nowrap' }}>Pupils</th>
                                     <th>Assigned Class Teacher(s)</th>
-                                    <th style={{ textAlign: 'right', width: '190px' }}>Actions</th>
+                                    <th style={{ textAlign: 'right', minWidth: '150px', whiteSpace: 'nowrap' }}>Actions</th>
                                   </tr>
                                 </thead>
                                 <tbody>
                                   {sec.classes.map((cls: any) => (
                                     <tr key={cls.id}>
-                                      <td>
+                                      <td style={{ whiteSpace: 'nowrap' }}>
                                         <strong>{cls.name}</strong>
                                       </td>
-                                      <td>Grade {cls.grade}</td>
-                                      <td>{cls.student_count || 0}</td>
+                                      <td style={{ whiteSpace: 'nowrap' }}>Grade {cls.grade}</td>
+                                      <td style={{ whiteSpace: 'nowrap' }}>{cls.student_count || 0}</td>
                                       <td>
                                         {(!cls.class_teachers || cls.class_teachers.length === 0) ? (
                                           <span style={{ color: 'var(--late, #d97706)', fontStyle: 'italic', fontSize: '0.775rem' }}>
                                             No Class Teacher assigned
                                           </span>
                                         ) : (
-                                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem 0.75rem' }}>
                                             {cls.class_teachers.map((t: any) => (
                                               <span
                                                 key={t.id}
                                                 style={{
                                                   display: 'inline-flex',
                                                   alignItems: 'center',
-                                                  gap: '0.3rem',
-                                                  padding: '0.15rem 0.5rem',
-                                                  borderRadius: '4px',
-                                                  background: 'var(--primary-light, #eff6ff)',
                                                   color: 'var(--primary, #2563eb)',
-                                                  border: '1px solid var(--primary-border, #bfdbfe)',
-                                                  fontSize: '0.75rem',
+                                                  fontSize: '0.8rem',
                                                   fontWeight: 600
                                                 }}
                                               >
@@ -1076,13 +1074,16 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'sect
                   <Database size={20} color="var(--primary, #2563eb)" />
                   <h3 style={{ margin: 0, fontSize: '1.1rem' }}>Daily & Master SQLite Backup Center</h3>
                   {managedBackupStatus?.dailyStatus?.todayCovered ? (
-                    <Badge color="green" variant="light" leftSection={<CheckCircle2 size={12} />}>
-                      Today Covered
-                    </Badge>
+                    <Group gap={4} c="green" style={{ display: 'inline-flex', alignItems: 'center' }}>
+                      <CheckCircle2 size={13} />
+                      <Text span size="xs" fw={700} tt="uppercase" style={{ letterSpacing: '0.04em' }}>
+                        Today Covered
+                      </Text>
+                    </Group>
                   ) : (
-                    <Badge color="yellow" variant="light">
+                    <Text span size="xs" fw={700} tt="uppercase" c="yellow.8" style={{ letterSpacing: '0.04em' }}>
                       Today Pending
-                    </Badge>
+                    </Text>
                   )}
                 </Group>
                 <Text size="xs" c="dimmed" mt={4}>
@@ -1171,9 +1172,9 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'sect
               <Paper withBorder p="sm" radius="sm">
                 <Group justify="space-between" align="center">
                   <Text size="xs" fw={700} c="dimmed" tt="uppercase">Managed Storage Quota</Text>
-                  <Badge size="xs" variant="light" color="blue">
+                  <Text span size="xs" fw={700} tt="uppercase" c="blue" style={{ letterSpacing: '0.04em' }}>
                     {managedBackupStatus?.storage?.compressionSavingsPercent ?? 0}% saved
-                  </Badge>
+                  </Text>
                 </Group>
                 <Text size="sm" fw={700} mt={4}>
                   {((managedBackupStatus?.storage?.usedBytes || 0) / (1024 * 1024)).toFixed(2)} MB / {managedBackupStatus?.storage?.maxStorageMb || policyDraft.max_storage_mb} MB
@@ -1327,31 +1328,35 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'sect
                   Complete ledger of daily, catch-up, and master snapshots including covered dates and pruned files.
                 </Text>
               </div>
-              <Group gap="xs">
-                <select
-                  className="form-select"
-                  style={{ height: 32, fontSize: '0.8rem' }}
-                  value={historyKindFilter}
-                  onChange={(e) => setHistoryKindFilter(e.target.value)}
+              <Group gap="xs" wrap="nowrap">
+                <Select
+                  size="xs"
+                  w={140}
+                  allowDeselect={false}
                   aria-label="Filter backup kind"
-                >
-                  <option value="all">All Types</option>
-                  <option value="daily">Daily</option>
-                  <option value="master">Master</option>
-                  <option value="catchup">Catch-Up</option>
-                </select>
-                <select
-                  className="form-select"
-                  style={{ height: 32, fontSize: '0.8rem' }}
-                  value={historyStatusFilter}
-                  onChange={(e) => setHistoryStatusFilter(e.target.value)}
+                  value={historyKindFilter}
+                  onChange={(val) => setHistoryKindFilter(val || 'all')}
+                  data={[
+                    { value: 'all', label: 'All Types' },
+                    { value: 'daily', label: 'Daily' },
+                    { value: 'master', label: 'Master' },
+                    { value: 'catchup', label: 'Catch-Up' }
+                  ]}
+                />
+                <Select
+                  size="xs"
+                  w={145}
+                  allowDeselect={false}
                   aria-label="Filter backup status"
-                >
-                  <option value="all">All Statuses</option>
-                  <option value="completed">Active</option>
-                  <option value="pruned">Pruned</option>
-                  <option value="failed">Failed</option>
-                </select>
+                  value={historyStatusFilter}
+                  onChange={(val) => setHistoryStatusFilter(val || 'all')}
+                  data={[
+                    { value: 'all', label: 'All Statuses' },
+                    { value: 'completed', label: 'Active' },
+                    { value: 'pruned', label: 'Pruned' },
+                    { value: 'failed', label: 'Failed' }
+                  ]}
+                />
               </Group>
             </Group>
 
@@ -1381,13 +1386,16 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'sect
                       <tr key={rec.id}>
                         <td>{rec.created_at}</td>
                         <td>
-                          <Badge
+                          <Text
+                            span
                             size="xs"
-                            variant="light"
-                            color={rec.backup_kind === 'master' ? 'teal' : rec.backup_kind === 'catchup' ? 'orange' : 'blue'}
+                            fw={700}
+                            tt="uppercase"
+                            c={rec.backup_kind === 'master' ? 'teal' : rec.backup_kind === 'catchup' ? 'orange' : 'blue'}
+                            style={{ letterSpacing: '0.04em' }}
                           >
                             {rec.backup_kind}
-                          </Badge>
+                          </Text>
                         </td>
                         <td>{(rec.coveredDates || [rec.target_date]).join(', ')}</td>
                         <td><code>{rec.trigger_source}</code></td>
@@ -1411,20 +1419,24 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'sect
                           )}
                         </td>
                         <td>
-                          <Badge
+                          <Text
+                            span
                             size="xs"
-                            variant="light"
-                            color={rec.status === 'completed' ? 'green' : rec.status === 'pruned' ? 'gray' : 'red'}
+                            fw={700}
+                            tt="uppercase"
+                            c={rec.status === 'completed' ? 'green' : rec.status === 'pruned' ? 'dimmed' : 'red'}
+                            style={{ letterSpacing: '0.04em' }}
                           >
                             {rec.status === 'completed' ? 'Active' : rec.status}
-                          </Badge>
+                          </Text>
                         </td>
                         <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                           {rec.status === 'completed' ? (
                             <Group gap={4} justify="flex-end" wrap="nowrap">
                               <Button
                                 size="compact-xs"
-                                variant="light"
+                                variant="subtle"
+                                color="blue"
                                 onClick={() => void handleDownloadManagedFile(rec)}
                                 loading={backupBusy === `dl-${rec.id}`}
                               >
@@ -1433,7 +1445,7 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'sect
                               {rec.backup_kind !== 'master' && (
                                 <Button
                                   size="compact-xs"
-                                  variant="light"
+                                  variant="subtle"
                                   color="teal"
                                   onClick={() => void handlePromoteBackupToMaster(rec.id)}
                                   loading={backupBusy === `promote-${rec.id}`}
@@ -1529,7 +1541,17 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'sect
                   <div className="card-title">Restore Database Snapshot (Locked)</div>
                   <div className="card-subtitle">Offline maintenance required</div>
                 </div>
-                <span className="badge badge-late">Safety Locked</span>
+                <span
+                  style={{
+                    color: 'var(--late, #d97706)',
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.04em'
+                  }}
+                >
+                  Safety Locked
+                </span>
               </div>
 
               <div className="form-group">
@@ -1554,6 +1576,14 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ initialTab = 'sect
             </div>
           </div>
         </div>
+      )}
+
+      {/* Tab 4: Academic Year Rollover */}
+      {activeTab === 'rollover' && (
+        <AcademicRolloverWizard
+          onNavigate={onNavigate}
+          onRolloverComplete={loadAllAdminData}
+        />
       )}
 
       {/* 1. Add / Edit Section Modal powered by @mantine/form */}

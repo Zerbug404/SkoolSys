@@ -53,6 +53,7 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
   );
 
   // Monthly Report State
+  const [academicYears, setAcademicYears] = useState<any[]>([]);
   const [classes, setClasses] = useState<any[]>([]);
   const [monthlyClassId, setMonthlyClassId] = useState<number | null>(null);
   const [monthlyYear, setMonthlyYear] = useState<number>(() => Number(getColomboCivilDate().slice(0, 4)));
@@ -102,10 +103,52 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
     };
   }, [activeTab, monthlyYear, monthlyMonth]);
 
+  const monthlyYearOptions = useMemo(() => {
+    const currentYear = Number(getColomboCivilDate().slice(0, 4));
+    const yearsSet = new Set<number>([currentYear, currentYear - 1]);
+    academicYears.forEach((y: any) => {
+      const parsed = parseInt(String(y?.name || ''), 10);
+      if (!Number.isNaN(parsed) && parsed >= 2000 && parsed <= 2100) {
+        yearsSet.add(parsed);
+      }
+    });
+    return Array.from(yearsSet).sort((a, b) => b - a);
+  }, [academicYears]);
+
+  const targetClassYearId = useMemo(() => {
+    if (academicYears.length === 0) return undefined;
+    const matchYear =
+      activeTab === 'monthly'
+        ? String(monthlyYear)
+        : String(selectedDate).slice(0, 4);
+    const matched = academicYears.find(
+      (y: any) =>
+        String(y.name) === matchYear ||
+        (activeTab === 'daily' && y.start_date && y.end_date && selectedDate >= y.start_date && selectedDate <= y.end_date)
+    );
+    return matched?.id;
+  }, [academicYears, activeTab, monthlyYear, selectedDate]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.getAcademicYears()
+      .then((res) => {
+        if (!cancelled) {
+          setAcademicYears(res?.years || []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAcademicYears([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     Promise.all([
-      api.getClasses().catch(() => ({ classes: [] })),
+      api.getClasses(undefined, targetClassYearId).catch(() => ({ classes: [] })),
       api.getSections().catch(() => ({ sections: [] }))
     ])
       .then(([classRes, secRes]) => {
@@ -113,7 +156,11 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
         const cls: any[] = classRes?.classes || [];
         setClasses(cls);
         const preferredHomeroom = cls.find((c) => homeroomClassIdSet.has(Number(c.id)));
-        setMonthlyClassId((prev) => prev || preferredHomeroom?.id || (cls.length > 0 ? cls[0].id : null));
+        setMonthlyClassId((prev) =>
+          prev && cls.some((c) => Number(c.id) === Number(prev))
+            ? prev
+            : preferredHomeroom?.id || (cls.length > 0 ? cls[0].id : null)
+        );
 
         const baseSections: any[] = secRes?.sections || [];
         const knownSectionIds = new Set(baseSections.map((s) => Number(s.id)));
@@ -138,7 +185,7 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
     return () => {
       cancelled = true;
     };
-  }, [homeroomClassIdSet]);
+  }, [homeroomClassIdSet, targetClassYearId]);
 
   useEffect(() => {
     if (activeTab !== 'daily') return;
@@ -588,8 +635,11 @@ export const AttendanceReports: React.FC<AttendanceReportsProps> = ({ user }) =>
                   value={monthlyYear}
                   onChange={(e) => setMonthlyYear(Number(e.target.value))}
                 >
-                  <option value={2026}>2026</option>
-                  <option value={2025}>2025</option>
+                  {monthlyYearOptions.map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>

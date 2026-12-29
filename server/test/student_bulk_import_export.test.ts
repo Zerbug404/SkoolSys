@@ -106,78 +106,148 @@ describe('Student Registry Check, Bulk Import (Create/Update) & RBAC Export', ()
     teardownIsolatedTestDb(fixture.dbPath);
   });
 
-  it('enforces RBAC on /export and /export-capabilities across all roles, redacting PII on basic rosters', async () => {
+  it('enforces Admin/Super-Admin-only RBAC on /export, /export-capabilities, and bulk endpoints while allowing Teacher/Section Head single student add & edit', async () => {
     // Unauthenticated rejected
     const unauth = await server.request('/api/students/export');
     assert.equal(unauth.status, 401);
 
-    // Subject-only teacher has no export permissions
-    const subjCap = await (
-      await server.request('/api/students/export-capabilities', {
-        headers: { Authorization: `Bearer ${subjectTeacherToken}` }
-      })
-    ).json();
-    assert.deepEqual(
-      { canExportFull: subjCap.canExportFull, canExportBasicRoster: subjCap.canExportBasicRoster },
-      { canExportFull: false, canExportBasicRoster: false }
-    );
-    const subjExport = await server.request('/api/students/export', {
-      headers: { Authorization: `Bearer ${subjectTeacherToken}` }
+    // Non-admin roles (subject teacher, class teacher, section head, principal) have no bulk export/import access
+    for (const token of [subjectTeacherToken, classTeacherToken, sectionHeadToken, principalToken]) {
+      const cap = await (
+        await server.request('/api/students/export-capabilities', {
+          headers: { Authorization: `Bearer ${token}` }
+        })
+      ).json();
+      assert.deepEqual(
+        { canExportFull: cap.canExportFull, canExportBasicRoster: cap.canExportBasicRoster },
+        { canExportFull: false, canExportBasicRoster: false }
+      );
+      const exportRes = await server.request('/api/students/export', {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      assert.equal(exportRes.status, 403);
+
+      const tplRes = await server.request('/api/students/import-template', {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      assert.equal(tplRes.status, 403);
+
+      const importRes = await server.request('/api/students/import-csv', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: { csvText: 'index_no\n99999', execute: false } as any
+      });
+      assert.equal(importRes.status, 403);
+    }
+
+    // Class teacher CAN add & edit a student in assigned Class A, and is rejected (403) for unassigned Class B
+    const ctCreateOk = await server.request('/api/students', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${classTeacherToken}` },
+      body: {
+        admission_no: '00043',
+        full_name: 'Teacher Added Pupil',
+        name_with_initials: 'T.A. Pupil',
+        dob: '2012-03-14',
+        gender: 'Male',
+        address: '12 Teacher Lane',
+        class_id: fixture.testClassA.id,
+        guardian_name: 'Teacher Parent',
+        guardian_relation: 'Father',
+        guardian_phone: '0772223344'
+      } as any
     });
-    assert.equal(subjExport.status, 403);
+    assert.equal(ctCreateOk.status, 201);
+    const ctCreated = await ctCreateOk.json();
 
-    // Class teacher can export basic roster for Class A ONLY, excluding personal/guardian PII
-    const ctCap = await (
-      await server.request('/api/students/export-capabilities', {
-        headers: { Authorization: `Bearer ${classTeacherToken}` }
-      })
-    ).json();
-    assert.equal(ctCap.canExportFull, false);
-    assert.equal(ctCap.canExportBasicRoster, true);
-
-    const ctFullDenied = await server.request('/api/students/export?scope=full', {
-      headers: { Authorization: `Bearer ${classTeacherToken}` }
+    const ctEditOk = await server.request(`/api/students/${ctCreated.studentId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${classTeacherToken}` },
+      body: { address: '15 Updated Teacher Lane' } as any
     });
-    assert.equal(ctFullDenied.status, 403);
+    assert.equal(ctEditOk.status, 200);
 
-    const ctUnassignedDenied = await server.request(`/api/students/export?classId=${fixture.testClassB.id}`, {
-      headers: { Authorization: `Bearer ${classTeacherToken}` }
+    const ctCreateCross = await server.request('/api/students', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${classTeacherToken}` },
+      body: {
+        admission_no: '00044',
+        full_name: 'Blocked Cross Class',
+        name_with_initials: 'B.C. Class',
+        dob: '2012-03-14',
+        gender: 'Male',
+        address: '99 Cross Rd',
+        class_id: fixture.testClassB.id,
+        guardian_name: 'Cross Parent',
+        guardian_relation: 'Father',
+        guardian_phone: '0772223355'
+      } as any
     });
-    assert.equal(ctUnassignedDenied.status, 403);
+    assert.equal(ctCreateCross.status, 403);
 
-    const ctRosterRes = await server.request('/api/students/export', {
-      headers: { Authorization: `Bearer ${classTeacherToken}` }
+    const ctEditCross = await server.request(`/api/students/${fixture.studentB.id}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${classTeacherToken}` },
+      body: { address: 'Tamper' } as any
     });
-    assert.equal(ctRosterRes.status, 200);
-    assert.match(ctRosterRes.headers.get('content-type') || '', /text\/csv/i);
-    const ctBuf = Buffer.from(await ctRosterRes.arrayBuffer());
-    assert.deepEqual([...ctBuf.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'Export CSV must include UTF-8 BOM bytes');
-    const ctCsv = ctBuf.toString('utf8');
-    const ctHeaderLine = ctCsv.replace(/^\uFEFF/, '').split(/\r?\n/)[0];
-    assert.ok(!ctHeaderLine.includes('Date of Birth'), 'Basic roster must exclude DOB');
-    assert.ok(!ctHeaderLine.includes('Address'), 'Basic roster must exclude Address');
-    assert.ok(!ctHeaderLine.includes('Guardian'), 'Basic roster must exclude Guardian info');
-    assert.ok(!ctHeaderLine.includes('Phone'), 'Basic roster must exclude Guardian Phone');
-    assert.ok(ctCsv.includes('00042'), 'Basic roster must preserve leading zeros in admission_no');
-    assert.ok(ctCsv.includes("'=CMD() Leading Zero Pupil"), 'Basic roster must neutralize formula triggers');
-    assert.ok(!ctCsv.includes('SYNTH-002'), 'Class teacher export must exclude unassigned Class B student');
+    assert.equal(ctEditCross.status, 403);
 
-    // Section head can export basic roster for assigned section only
-    const shFullDenied = await server.request('/api/students/export?scope=full', {
-      headers: { Authorization: `Bearer ${sectionHeadToken}` }
+    // Section head CAN add & edit in assigned Junior section, and is rejected (403) for Grade 12 outside section
+    const shCreateOk = await server.request('/api/students', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${sectionHeadToken}` },
+      body: {
+        admission_no: '00045',
+        full_name: 'Section Head Added Pupil',
+        name_with_initials: 'S.H. Pupil',
+        dob: '2012-08-21',
+        gender: 'Female',
+        address: '20 Section Ave',
+        class_id: fixture.testClassA.id,
+        guardian_name: 'Section Parent',
+        guardian_relation: 'Mother',
+        guardian_phone: '0773334455'
+      } as any
     });
-    assert.equal(shFullDenied.status, 403);
+    assert.equal(shCreateOk.status, 201);
+    const shCreated = await shCreateOk.json();
 
-    const shRosterRes = await server.request('/api/students/export', {
-      headers: { Authorization: `Bearer ${sectionHeadToken}` }
+    const shEditOk = await server.request(`/api/students/${shCreated.studentId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${sectionHeadToken}` },
+      body: { address: '22 Section Ave' } as any
     });
-    assert.equal(shRosterRes.status, 200);
-    const shCsv = await shRosterRes.text();
-    assert.ok(shCsv.includes('SYNTH-001'));
-    assert.ok(!shCsv.includes('SYNTH-002'), 'Section head export must exclude class outside assigned section');
+    assert.equal(shEditOk.status, 200);
 
-    // Appointed Principal, Admin, and Super Admin can export Full Registry with guardian PII & formula sanitization
-    for (const token of [principalToken, adminToken, superAdminToken]) {
+    const g12Class = sqlite.prepare("SELECT id FROM classes WHERE name = 'Grade 12-Sci Test'").get() as { id: number };
+    const shCreateCross = await server.request('/api/students', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${sectionHeadToken}` },
+      body: {
+        admission_no: '00046',
+        full_name: 'Blocked Senior Pupil',
+        name_with_initials: 'B.S. Pupil',
+        dob: '2008-01-10',
+        gender: 'Male',
+        address: '10 Senior Rd',
+        class_id: g12Class.id,
+        guardian_name: 'Senior Parent',
+        guardian_relation: 'Father',
+        guardian_phone: '0774445566'
+      } as any
+    });
+    assert.equal(shCreateCross.status, 403);
+
+    // Admin and Super Admin can export Full Registry and Basic Roster with UTF-8 BOM, leading zeros, & formula sanitization
+    for (const token of [adminToken, superAdminToken]) {
+      const cap = await (
+        await server.request('/api/students/export-capabilities', {
+          headers: { Authorization: `Bearer ${token}` }
+        })
+      ).json();
+      assert.equal(cap.canExportFull, true);
+      assert.equal(cap.canExportBasicRoster, true);
+
       const fullRes = await server.request('/api/students/export?scope=full', {
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -186,16 +256,27 @@ describe('Student Registry Check, Bulk Import (Create/Update) & RBAC Export', ()
       assert.deepEqual([...fullBuf.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
       const fullCsv = fullBuf.toString('utf8');
       assert.ok(fullCsv.includes('Guardian Name'));
+      assert.ok(fullCsv.includes('00042'), 'Export must preserve leading zeros in admission_no');
+      assert.ok(fullCsv.includes("'=CMD() Leading Zero Pupil"), 'Export must neutralize formula triggers');
       assert.ok(fullCsv.includes("'+45 Formula Rd"));
       assert.ok(fullCsv.includes("'@Evil Guardian"));
       assert.ok(fullCsv.includes('SYNTH-002'));
+
+      const rosterRes = await server.request('/api/students/export?scope=basic_roster', {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      assert.equal(rosterRes.status, 200);
+      const rosterCsv = await rosterRes.text();
+      const headerLine = rosterCsv.replace(/^\uFEFF/, '').split(/\r?\n/)[0];
+      assert.ok(!headerLine.includes('Date of Birth'), 'Basic roster must exclude DOB');
+      assert.ok(!headerLine.includes('Guardian'), 'Basic roster must exclude Guardian info');
     }
 
     // Verify STUDENT_CSV_EXPORT audit log entries were recorded
     const exportLogs = sqlite
       .prepare("SELECT COUNT(*) as cnt FROM audit_logs WHERE action = 'STUDENT_CSV_EXPORT'")
       .get() as { cnt: number };
-    assert.ok(exportLogs.cnt >= 5, 'Every CSV export must be recorded in audit_logs');
+    assert.ok(exportLogs.cnt >= 4, 'Every CSV export must be recorded in audit_logs');
   });
 
   it('downloads import templates with proper RBAC and UTF-8 BOM', async () => {
